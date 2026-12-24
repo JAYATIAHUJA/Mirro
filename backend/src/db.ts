@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { Pool } from 'pg'
 
-const authMigration = '001_auth'
+const migrations = ['001_auth', '002_boards', '003_canvas'] as const
 
 export function openDatabase(connectionString = process.env.DATABASE_URL) {
   if (!connectionString) throw new Error('DATABASE_URL is required')
@@ -9,17 +9,18 @@ export function openDatabase(connectionString = process.env.DATABASE_URL) {
 }
 
 export async function migrate(db: Pool) {
-  const sql = await readFile(new URL('../migrations/001_auth.sql', import.meta.url), 'utf8')
   const client = await db.connect()
   let discard: Error | undefined
   try {
     await client.query('BEGIN')
     await client.query("SELECT pg_advisory_xact_lock(hashtext('mirro-schema-migrations'))")
     await client.query('CREATE TABLE IF NOT EXISTS mirro_migrations (id text PRIMARY KEY)')
-    const existing = await client.query('SELECT id FROM mirro_migrations WHERE id = $1', [authMigration])
-    if (!existing.rowCount) {
-      await client.query(sql)
-      await client.query('INSERT INTO mirro_migrations(id) VALUES ($1)', [authMigration])
+    const { rows } = await client.query<{ id: string }>('SELECT id FROM mirro_migrations')
+    const applied = new Set(rows.map(row => row.id))
+    for (const id of migrations) {
+      if (applied.has(id)) continue
+      await client.query(await readFile(new URL(`../migrations/${id}.sql`, import.meta.url), 'utf8'))
+      await client.query('INSERT INTO mirro_migrations(id) VALUES ($1)', [id])
     }
     await client.query('COMMIT')
   } catch (error) {
@@ -33,6 +34,6 @@ export async function migrate(db: Pool) {
 }
 
 export async function requireSchema(db: Pool) {
-  const result = await db.query('SELECT id FROM mirro_migrations WHERE id = $1', [authMigration])
-  if (!result.rowCount) throw new Error('Run the backend migrations before starting the server')
+  const result = await db.query('SELECT id FROM mirro_migrations WHERE id = ANY($1::text[])', [migrations])
+  if (result.rowCount !== migrations.length) throw new Error('Run the backend migrations before starting the server')
 }

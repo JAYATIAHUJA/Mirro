@@ -2,6 +2,8 @@ import cookie from '@fastify/cookie'
 import Fastify, { LogController, type FastifyServerOptions } from 'fastify'
 import type { Pool } from 'pg'
 import { authRoutes } from './auth/routes.ts'
+import { boardRoutes } from './boards/routes.ts'
+import { canvasRoutes } from './boards/canvas-routes.ts'
 
 export function createApp(db: Pool, origin: string, options: Pick<FastifyServerOptions, 'logger' | 'trustProxy'> = {}) {
   const app = Fastify({
@@ -20,5 +22,7 @@ export function createApp(db: Pool, origin: string, options: Pick<FastifyServerO
   })
   app.register(cookie)
   app.register(authRoutes, { prefix: '/api/auth', db, origin })
+  app.register(boardRoutes, { prefix: '/api', db, origin })
+  app.register(canvasRoutes, { prefix: '/api', db, origin })
   return app
 }

@@ -3,7 +3,8 @@ import rateLimit from '@fastify/rate-limit'
 import { Algorithm, hash, verify } from '@node-rs/argon2'
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify'
 import type { Pool } from 'pg'
-import { cookieOptions, issueSession, revokeSession, sessionCookie, sessionLifetime, sessionUser, type User } from './sessions.ts'
+import { browserUser, checkBrowserRequest } from './browser.ts'
+import { cookieOptions, issueSession, revokeSession, sessionCookie, sessionLifetime, type User } from './sessions.ts'
 
 const passwordOptions = {
   algorithm: Algorithm.Argon2id,
@@ -34,12 +35,7 @@ export const authRoutes: FastifyPluginAsync<{ db: Pool; origin: string }> = asyn
   const missingUser = await hash(randomBytes(32), passwordOptions)
   let activeChecks = 0
 
-  app.addHook('onRequest', async (request, reply) => {
-    reply.header('Cache-Control', 'no-store')
-    if (request.method === 'POST' && request.headers.origin !== origin) {
-      return reply.code(403).send({ error: 'Untrusted origin' })
-    }
-  })
+  app.addHook('onRequest', checkBrowserRequest(origin))
 
   function withPasswordSlot(work: (request: CredentialRequest, reply: FastifyReply) => Promise<unknown>) {
     return async (request: CredentialRequest, reply: FastifyReply) => {
@@ -95,7 +91,7 @@ export const authRoutes: FastifyPluginAsync<{ db: Pool; origin: string }> = asyn
   })
 
   app.get('/session', async (request, reply) => {
-    const user = await sessionUser(db, request.cookies[sessionCookie])
+    const user = await browserUser(db, request)
     if (!user) return reply.code(401).send({ error: 'Authentication required' })
     return reply.send({ user })
   })
