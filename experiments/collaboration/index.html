@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mirro collaboration lab</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main>
+  <h1>Mirro collaboration lab</h1>
+  <p>Loopback only. Use disposable data. Display names are not verified.</p>
+  <p id="session"></p>
+  <p><strong id="status" role="status">Connecting</strong> · <span id="people">No collaborators</span></p>
+  <div class="controls">
+    <button id="network" disabled>Disconnect</button>
+    <a id="peer" target="_blank" rel="noopener">Open a collaborator tab</a>
+    <button id="sample">Load sample</button>
+    <button id="card">Add card</button>
+    <button id="note">Add note</button>
+    <button id="undo" disabled>Undo my last edit</button>
+  </div>
+  <div id="board" aria-label="Shared board">
+    <div id="objects"></div>
+    <div id="cursors" aria-hidden="true"></div>
+  </div>
+  <div class="controls">
+    <label>Object <select id="selection"></select></label>
+    <button id="move">Move right</button>
+    <button id="iris">Set iris</button>
+    <button id="mint">Set mint</button>
+    <label>Bind link to <select id="target"></select></label>
+    <button id="bind">Bind</button>
+  </div>
+  <label for="text">Selected note text</label>
+  <textarea id="text" rows="3" disabled></textarea>
+  <details><summary>Projected shared state</summary><pre id="projection"></pre></details>
+</main>
+<script type="module" src="/main.mjs"></script>
+</body>
+</html>

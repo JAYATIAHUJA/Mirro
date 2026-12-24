@@ -1,0 +1,17 @@
+{
+  "name": "mirro-collaboration-experiment",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node dev.mjs",
+    "test": "node --test board.check.mjs"
+  },
+  "dependencies": {
+    "@hocuspocus/provider": "4.11.0",
+    "@hocuspocus/server": "4.11.0",
+    "yjs": "13.6.33"
+  },
+  "devDependencies": {
+    "vite": "8.4.6"
+  }
+}
