@@ -9,7 +9,7 @@ npm.cmd run preview -- --host 127.0.0.1 --port 5184 --strictPort
 ```
 
 Use a visible browser tab at `http://127.0.0.1:5184/`. **The runner overwrites
-the IndexedDB board on this origin.** Do not use that origin for real boards.
+its fixed-ID benchmark board in IndexedDB.** Do not use that origin for real boards.
 With the Factory desktop browser, run these in another PowerShell:
 
 ```powershell
@@ -36,8 +36,11 @@ is synthetic, so the results do not include physical input or display latency.
 
 Use separate runs for attribution. `diagnostics: true` counts Konva draw
 requests, scene draws and hit draws, and records IndexedDB `put` measurements.
-`react: true` uses a React DevTools hook to collect commit and performed-work
-counts. Production component names can be minified. For a Chrome trace, run
+For `react: true`, first register `bench/react-probe.js` as a browser init
+script (for example, `agent-browser --cdp $env:AGENT_BROWSER_CDP --init-script
+.\bench\react-probe.js open http://127.0.0.1:5184/`). It collects React commit
+and performed-work counts on the actual board route. Production component names
+can be minified. For a Chrome trace, run
 `agent-browser profiler start` before invoking the runner and `agent-browser
 profiler stop <path>` afterward, using the same browser endpoint. Do not compare
 instrumented frame times with uninstrumented runs.

@@ -9,6 +9,8 @@
     diagnostics = false, react = false, micro = false,
   } = window.mirroBenchOptions ?? {}
   if (!micro && document.visibilityState !== 'visible') throw new Error('Show the benchmark tab before running')
+  const fixtureId = '00000000-0000-4000-8000-000000005184'
+  const fixtureRoute = `/boards/${fixtureId}`
 
   function fixture(count) {
     const objects = []
@@ -44,17 +46,28 @@
 
   async function seed(board) {
     const db = await new Promise((resolve, reject) => {
-      const req = indexedDB.open('mirro-local', 1)
-      req.onupgradeneeded = () => req.result.createObjectStore('boards')
+      const req = indexedDB.open('mirro-local', 2)
+      req.onupgradeneeded = () => {
+        const database = req.result
+        if (!database.objectStoreNames.contains('boards')) database.createObjectStore('boards')
+        database.createObjectStore('boardMetadata', { keyPath: 'id' })
+        database.createObjectStore('boardDocuments', { keyPath: 'id' })
+        database.createObjectStore('workspace')
+      }
       req.onsuccess = () => resolve(req.result)
       req.onerror = () => reject(req.error)
     })
     try {
       await new Promise((resolve, reject) => {
-        const txn = db.transaction('boards', 'readwrite')
+        const txn = db.transaction(['boardMetadata', 'boardDocuments'], 'readwrite')
         txn.oncomplete = resolve
         txn.onabort = () => reject(txn.error)
-        txn.objectStore('boards').put({ version: 3, board }, 'current')
+        txn.objectStore('boardDocuments').put({ id: fixtureId, version: 3, revision: 0, board })
+        const now = Date.now()
+        txn.objectStore('boardMetadata').put({
+          id: fixtureId, title: board.title, createdAt: now, updatedAt: now,
+          lastOpenedAt: null, objectCount: board.objects.length, preview: [],
+        })
       })
     } finally {
       db.close()
@@ -119,33 +132,7 @@
     await seed(fixture(count))
     const frame = document.createElement('iframe')
     frame.style.cssText = 'position:fixed;inset:0;z-index:999;width:100%;height:100%;border:0;background:white'
-    if (react) {
-      const html = await (await fetch('/')).text()
-      frame.srcdoc = html.replace('<head>', `<head><script>
-        window.mirroReactCommits = [];
-        let renderer = 0;
-        window.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
-          supportsFiber: true,
-          inject() { return ++renderer },
-          onCommitFiberUnmount() {},
-          onCommitFiberRoot(id, root) {
-            const counts = {};
-            const visit = (fiber) => {
-              if (!fiber) return;
-              if (fiber.flags & 1) {
-                const name = fiber.type?.displayName || fiber.type?.name;
-                if (name) counts[name] = (counts[name] || 0) + 1;
-              }
-              visit(fiber.child); visit(fiber.sibling);
-            };
-            visit(root.current);
-            window.mirroReactCommits.push({ renderer: id, phase: window.mirroPhase, counts });
-          }
-        };
-      </script>`)
-    } else {
-      frame.src = `/?mirro-bench=${count}-${iteration}`
-    }
+    frame.src = `${fixtureRoute}?mirro-bench=${count}-${iteration}`
     document.body.append(frame)
     try {
       const win = frame.contentWindow
@@ -160,6 +147,7 @@
         }
       }, 'canvas readiness')
       const { doc, canvas, stage } = ready
+      if (react && !win.mirroReactCommits) throw new Error('Register bench/react-probe.js as a browser init script first.')
       const interactiveMs = win.performance.now()
       await raf()
       const hitReady = !!stage.getIntersection({ x: 102, y: 160 })
@@ -192,7 +180,8 @@
         }
         const originalPut = win.IDBObjectStore.prototype.put
         win.IDBObjectStore.prototype.put = function (...args) {
-          if (this.name === 'boards') writes++
+          if (this.name !== 'boardDocuments') return originalPut.apply(this, args)
+          writes++
           const started = performance.now()
           try { return originalPut.apply(this, args) } finally {
             if (phase) (timers[phase].put ??= []).push(performance.now() - started)
