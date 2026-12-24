@@ -1,4 +1,18 @@
-export type IconName = 'select' | 'hand' | 'sticky' | 'minus' | 'plus' | 'reset' | 'check' | 'warning'
+export type IconName =
+  | 'select'
+  | 'hand'
+  | 'sticky'
+  | 'rectangle'
+  | 'ellipse'
+  | 'text'
+  | 'connector'
+  | 'arrow'
+  | 'frame'
+  | 'minus'
+  | 'plus'
+  | 'reset'
+  | 'check'
+  | 'warning'
 
 interface IconProps {
   name: IconName
@@ -24,6 +38,18 @@ export function Icon({ name, className = 'h-5 w-5' }: IconProps) {
       return <svg {...shared}><path d="M8 11V5.5a1.5 1.5 0 0 1 3 0V10" /><path d="M11 9V4.5a1.5 1.5 0 0 1 3 0V10" /><path d="M14 9.5V6a1.5 1.5 0 0 1 3 0v7" /><path d="M8 10.5 6.7 9.2a1.7 1.7 0 0 0-2.4 2.4l4.8 6.1A4 4 0 0 0 12.2 19h2.3a4 4 0 0 0 4-4v-2" /></svg>
     case 'sticky':
       return <svg {...shared}><path d="M5 4.5h14v11l-4.5 4H5v-15Z" /><path d="M14.5 19.5v-4h4" /><path d="M8 9h8M8 12h6" /></svg>
+    case 'rectangle':
+      return <svg {...shared}><rect x="4" y="5" width="16" height="14" rx="2" /></svg>
+    case 'ellipse':
+      return <svg {...shared}><ellipse cx="12" cy="12" rx="8" ry="6.5" /></svg>
+    case 'text':
+      return <svg {...shared}><path d="M5 6V4h14v2M12 4v16M9 20h6" /></svg>
+    case 'connector':
+      return <svg {...shared}><path d="M5 18 19 6" /><circle cx="5" cy="18" r="1.5" /><circle cx="19" cy="6" r="1.5" /></svg>
+    case 'arrow':
+      return <svg {...shared}><path d="M5 18 19 6M11 6h8v8" /></svg>
+    case 'frame':
+      return <svg {...shared}><rect x="4" y="5" width="16" height="14" rx="2" /><path d="M4 9h16" /></svg>
     case 'minus':
       return <svg {...shared}><path d="M5 12h14" /></svg>
     case 'plus':

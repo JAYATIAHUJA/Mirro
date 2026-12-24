@@ -1,26 +1,43 @@
 import { useReducer, useState } from 'react'
 import { Icon } from './components/Icon'
 import { BoardCanvas } from './features/board/BoardCanvas'
-import { boardReducer, createInitialBoard, NOTE_HEIGHT, NOTE_WIDTH } from './features/board/model'
-import type { BoardAction, StickyNote } from './features/board/model'
+import { BoardToolbar, type Tool } from './features/board/BoardToolbar'
+import {
+  boardReducer,
+  COLOR_SWATCHES,
+  createInitialBoard,
+  getMovementIds,
+  TEXT_COLORS,
+  type BoardAction,
+  type CanvasObject,
+  type ConnectorEndpoint,
+  type ObjectStylePatch,
+} from './features/board/model'
+import {
+  getConnectorPoints,
+  type Bounds,
+  type WorldPoint,
+} from './features/board/geometry'
 import { clearSavedBoard, loadBoard, saveBoard } from './features/board/boardStorage'
 import type { Viewport } from './features/board/coordinates'
-import { BoardToolbar, type Tool } from './features/board/BoardToolbar'
 import { ZoomControls } from './features/board/ZoomControls'
 
 export default function App() {
   const [initialLoad] = useState(loadBoard)
   const [board, dispatch] = useReducer(boardReducer, initialLoad.board)
   const [activeTool, setActiveTool] = useState<Tool>('select')
-  const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null)
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [viewport, setViewport] = useState<Viewport>({ x: 0, y: 0, scale: 1 })
   const [needsRecovery, setNeedsRecovery] = useState(initialLoad.error !== null)
   const [storageError, setStorageError] = useState<string | null>(initialLoad.error)
   const [hasSaved, setHasSaved] = useState(initialLoad.hasStoredBoard && initialLoad.error === null)
+  const selectedObject = selectedIds.length === 1
+    ? board.objects.find((object) => object.id === selectedIds[0])
+    : undefined
 
-  const updateBoard = (action: BoardAction) => {
-    const nextBoard = boardReducer(board, action)
-    dispatch(action)
+  const updateBoards = (actions: BoardAction[]) => {
+    const nextBoard = actions.reduce(boardReducer, board)
+    actions.forEach(dispatch)
     if (!needsRecovery) {
       const error = saveBoard(nextBoard)
       setStorageError(error)
@@ -28,18 +45,139 @@ export default function App() {
     }
   }
 
-  const createNote = (point: { x: number; y: number }) => {
-    const note: StickyNote = {
-      id: crypto.randomUUID(),
-      x: point.x,
-      y: point.y,
-      width: NOTE_WIDTH,
-      height: NOTE_HEIGHT,
-      text: '',
-      color: 'butter',
+  const updateBoard = (action: BoardAction) => updateBoards([action])
+
+  const createObject = (tool: Tool, point: WorldPoint): string => {
+    const id = crypto.randomUUID()
+    const style = {
+      fill: '#f6e8b6',
+      stroke: '#e5d7a8',
+      strokeWidth: 1,
+      textColor: '#28272e',
+      fontSize: 15,
+      textAlign: 'left' as const,
     }
-    updateBoard({ type: 'note/added', note })
-    setSelectedNoteId(note.id)
+    let object: CanvasObject
+
+    switch (tool) {
+      case 'sticky':
+        object = { ...style, id, type: 'sticky', x: point.x, y: point.y, w: 220, h: 160, text: '' }
+        break
+      case 'rectangle':
+        object = {
+          ...style,
+          id,
+          type: 'rectangle',
+          x: point.x,
+          y: point.y,
+          w: 180,
+          h: 120,
+          text: '',
+          fill: '#fffefa',
+          stroke: '#aaa6b4',
+        }
+        break
+      case 'ellipse':
+        object = {
+          ...style,
+          id,
+          type: 'ellipse',
+          x: point.x,
+          y: point.y,
+          w: 180,
+          h: 120,
+          text: '',
+          fill: '#fffefa',
+          stroke: '#aaa6b4',
+        }
+        break
+      case 'text':
+        object = {
+          id,
+          type: 'text',
+          x: point.x,
+          y: point.y,
+          w: 240,
+          h: 64,
+          text: 'Text',
+          textColor: '#28272e',
+          fontSize: 20,
+          textAlign: 'left',
+        }
+        break
+      case 'frame':
+        object = {
+          ...style,
+          id,
+          type: 'frame',
+          x: point.x,
+          y: point.y,
+          w: 480,
+          h: 320,
+          text: 'Frame',
+          fill: '#fffefa',
+          stroke: '#aaa6b4',
+        }
+        break
+      case 'select':
+      case 'hand':
+      case 'connector':
+      case 'arrow':
+        throw new Error(`Tool ${tool} does not create a box object.`)
+    }
+
+    updateBoard({ type: 'object/added', object })
+    return id
+  }
+
+  const createConnector = (
+    start: ConnectorEndpoint,
+    end: ConnectorEndpoint,
+    arrow: boolean,
+  ): string => {
+    const id = crypto.randomUUID()
+    updateBoard({
+      type: 'object/added',
+      object: {
+        id,
+        type: 'connector',
+        text: '',
+        start,
+        end,
+        stroke: '#5953c8',
+        strokeWidth: 2,
+        arrowHead: arrow ? 'end' : 'none',
+      },
+    })
+    return id
+  }
+
+  const moveObjects = (ids: string[], dx: number, dy: number) => {
+    const movingIds = new Set(getMovementIds(board, ids))
+    const actions: BoardAction[] = []
+    for (const object of board.objects) {
+      if (object.type !== 'connector' || !movingIds.has(object.id)) continue
+      const [startPoint, endPoint] = getConnectorPoints(object, board.objects)
+      for (const [endpointName, endpoint, resolved] of [
+        ['start', object.start, startPoint],
+        ['end', object.end, endPoint],
+      ] as const) {
+        if (endpoint.kind === 'bound' && !movingIds.has(endpoint.targetId)) {
+          actions.push({
+            type: 'connector/endpointChanged',
+            id: object.id,
+            endpointName,
+            endpoint: { kind: 'free', x: resolved.x, y: resolved.y },
+          })
+        }
+      }
+    }
+    actions.push({ type: 'objects/moved', ids, dx, dy })
+    updateBoards(actions)
+  }
+
+  const resizeObject = (id: string, bounds: Bounds) => {
+    updateBoard({ type: 'object/geometryChanged', id, ...bounds })
   }
 
   const replaceUnreadableBoard = () => {
@@ -51,7 +189,7 @@ export default function App() {
 
     const freshBoard = createInitialBoard()
     dispatch({ type: 'board/reset' })
-    setSelectedNoteId(null)
+    setSelectedIds([])
     setViewport({ x: 0, y: 0, scale: 1 })
     setNeedsRecovery(false)
     const saveError = saveBoard(freshBoard)
@@ -59,17 +197,26 @@ export default function App() {
     setHasSaved(saveError === null)
   }
 
+  const applyStyle = (style: ObjectStylePatch) => {
+    if (selectedObject) updateBoard({ type: 'object/styleChanged', id: selectedObject.id, style })
+  }
+
   return (
     <main className="relative h-dvh w-screen overflow-hidden bg-canvas text-ink">
       <BoardCanvas
         activeTool={activeTool}
         board={board}
-        onCreateNote={createNote}
-        onMoveNote={(id, point) => updateBoard({ type: 'note/moved', id, ...point })}
-        onSelectNote={setSelectedNoteId}
-        onTextChange={(id, text) => updateBoard({ type: 'note/textChanged', id, text })}
+        onConnectorEndpointChange={(id, endpointName, endpoint) =>
+          updateBoard({ type: 'connector/endpointChanged', id, endpointName, endpoint })
+        }
+        onCreateConnector={createConnector}
+        onCreateObject={createObject}
+        onMoveObjects={moveObjects}
+        onResizeObject={resizeObject}
+        onSelect={setSelectedIds}
+        onTextChange={(id, text) => updateBoard({ type: 'object/textChanged', id, text })}
         onViewportChange={setViewport}
-        selectedNoteId={selectedNoteId}
+        selectedIds={selectedIds}
         viewport={viewport}
       />
 
@@ -89,9 +236,7 @@ export default function App() {
             id="board-title"
             maxLength={80}
             onBlur={() => {
-              if (!board.title.trim()) {
-                updateBoard({ type: 'board/titleChanged', title: 'Untitled board' })
-              }
+              if (!board.title.trim()) updateBoard({ type: 'board/titleChanged', title: 'Untitled board' })
             }}
             onChange={(event) => updateBoard({ type: 'board/titleChanged', title: event.target.value })}
             value={board.title}
@@ -108,6 +253,9 @@ export default function App() {
       </header>
 
       <BoardToolbar activeTool={activeTool} onChange={setActiveTool} />
+      {selectedObject && (
+        <ObjectStyleToolbar object={selectedObject} onChange={applyStyle} />
+      )}
       <ZoomControls onChange={setViewport} viewport={viewport} />
 
       {needsRecovery && (
@@ -137,5 +285,129 @@ export default function App() {
         </div>
       )}
     </main>
+  )
+}
+
+interface ObjectStyleToolbarProps {
+  object: CanvasObject
+  onChange: (style: ObjectStylePatch) => void
+}
+
+function ObjectStyleToolbar({ object, onChange }: ObjectStyleToolbarProps) {
+  const hasFill = object.type !== 'connector' && object.type !== 'text'
+  const hasText = object.type !== 'connector'
+  const currentFill = object.type === 'connector' || object.type === 'text' ? undefined : object.fill
+  const currentStroke = object.type === 'connector'
+    ? object.stroke
+    : object.type === 'text' ? undefined : object.stroke
+  const currentTextColor = object.type === 'connector' ? undefined : object.textColor
+  const borderWidth = object.type === 'text' ? 1 : object.strokeWidth
+
+  return (
+    <section
+      aria-label="Object formatting"
+      className="absolute left-1/2 top-[5.25rem] z-20 flex max-w-[calc(100vw-10rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-xl border border-line bg-panel/95 px-2.5 py-2 shadow-toolbar backdrop-blur"
+    >
+      {hasFill && (
+        <div aria-label="Fill color" className="flex items-center gap-1" role="group">
+          {COLOR_SWATCHES.map((swatch) => (
+            <button
+              aria-label={`Set fill ${swatch.name}`}
+              aria-pressed={currentFill === swatch.value}
+              className={`h-6 w-6 rounded-full border transition-transform hover:scale-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${currentFill === swatch.value ? 'ring-2 ring-accent ring-offset-1' : 'border-black/10'}`}
+              key={swatch.value}
+              onClick={() => onChange({ fill: swatch.value })}
+              style={{ backgroundColor: swatch.value }}
+              title={swatch.name}
+              type="button"
+            />
+          ))}
+        </div>
+      )}
+      {currentStroke && (
+        <>
+          <span aria-hidden="true" className="h-6 w-px bg-line" />
+          <div aria-label="Border color" className="flex items-center gap-1" role="group">
+            {TEXT_COLORS.map((color) => (
+              <button
+                aria-label={`Set border ${color}`}
+                aria-pressed={currentStroke === color}
+                className={`h-5 w-5 rounded-full border border-black/10 transition-transform hover:scale-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${currentStroke === color ? 'ring-2 ring-accent ring-offset-1' : ''}`}
+                key={color}
+                onClick={() => onChange({ stroke: color })}
+                style={{ backgroundColor: color }}
+                type="button"
+              />
+            ))}
+          </div>
+          <input
+            aria-label={object.type === 'connector' ? 'Line width' : 'Border width'}
+            className="h-1 w-16 accent-accent"
+            max={6}
+            min={1}
+            onChange={(event) => onChange({ strokeWidth: Number(event.target.value) })}
+            title={object.type === 'connector' ? 'Line width' : 'Border width'}
+            type="range"
+            value={borderWidth}
+          />
+        </>
+      )}
+      {hasText && (
+        <>
+          <span aria-hidden="true" className="h-6 w-px bg-line" />
+          <div aria-label="Text color" className="flex items-center gap-1" role="group">
+            {TEXT_COLORS.map((color) => (
+              <button
+                aria-label={`Set text color ${color}`}
+                aria-pressed={currentTextColor === color}
+                className={`h-5 w-5 rounded-full border border-black/10 transition-transform hover:scale-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${object.textColor === color ? 'ring-2 ring-accent ring-offset-1' : ''}`}
+                key={color}
+                onClick={() => onChange({ textColor: color })}
+                style={{ backgroundColor: color }}
+                type="button"
+              />
+            ))}
+          </div>
+          <select
+            aria-label="Text size"
+            className="h-8 rounded-lg border border-line bg-panel px-2 text-xs text-ink focus-visible:outline-2 focus-visible:outline-accent"
+            onChange={(event) => onChange({ fontSize: Number(event.target.value) })}
+            value={object.fontSize}
+          >
+            {[12, 14, 15, 16, 20, 24, 32, 40].map((size) => (
+              <option key={size} value={size}>{size}px</option>
+            ))}
+          </select>
+          <div aria-label="Text alignment" className="flex items-center rounded-lg border border-line p-0.5" role="group">
+            {(['left', 'center', 'right'] as const).map((align) => (
+              <button
+                aria-label={`Align ${align}`}
+                aria-pressed={object.textAlign === align}
+                className={`rounded-md px-2 py-1 text-[11px] capitalize transition-colors ${object.textAlign === align ? 'bg-accent/10 text-accent' : 'text-muted hover:bg-hover hover:text-ink'}`}
+                key={align}
+                onClick={() => onChange({ textAlign: align })}
+                type="button"
+              >
+                {align}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+      {object.type === 'connector' && (
+        <>
+          <span aria-hidden="true" className="h-6 w-px bg-line" />
+          <button
+            aria-label={object.arrowHead === 'end' ? 'Remove arrowhead' : 'Add arrowhead'}
+            aria-pressed={object.arrowHead === 'end'}
+            className="rounded-lg px-2 py-1 text-xs font-medium text-muted transition-colors hover:bg-hover hover:text-ink"
+            onClick={() => onChange({ arrowHead: object.arrowHead === 'end' ? 'none' : 'end' })}
+            type="button"
+          >
+            {object.arrowHead === 'end' ? 'Arrow on' : 'Add arrow'}
+          </button>
+        </>
+      )}
+    </section>
   )
 }
