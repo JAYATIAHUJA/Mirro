@@ -1,3 +1,4 @@
+import { EditorPopover, IconButton, PopoverAction } from '../../components/EditorControls'
 import { Icon } from '../../components/Icon'
 import { MAX_ZOOM, MIN_ZOOM, type Viewport, zoomAtPoint } from './coordinates'
 
@@ -10,80 +11,26 @@ interface ZoomControlsProps {
   onFitSelection: () => void
 }
 
-export function ZoomControls({
-  viewport,
-  onChange,
-  hasObjects,
-  hasSelection,
-  onFitAll,
-  onFitSelection,
-}: ZoomControlsProps) {
+export function ZoomControls({ viewport, onChange, hasObjects, hasSelection, onFitAll, onFitSelection }: ZoomControlsProps) {
+  const percentage = Math.round(viewport.scale * 100)
   const zoomBy = (factor: number) => {
     const center = { x: window.innerWidth / 2, y: window.innerHeight / 2 }
     onChange(zoomAtPoint(viewport, center, viewport.scale * factor))
   }
 
   return (
-    <div
-      aria-label="Canvas zoom controls"
-      className="absolute bottom-5 right-5 z-20 flex h-11 items-center gap-1 rounded-2xl border border-line bg-panel px-1.5 shadow-toolbar max-sm:bottom-[4.5rem] max-sm:right-3 max-sm:max-w-[calc(100vw-1rem)] max-sm:gap-0.5 max-sm:overflow-x-auto max-sm:px-1 no-scrollbar"
-    >
-      <button
-        aria-label="Fit all objects"
-        className="control-button"
-        disabled={!hasObjects}
-        onClick={onFitAll}
-        title="Fit all objects"
-        type="button"
-      >
-        <Icon name="fit" className="h-4 w-4" />
-      </button>
-      <button
-        aria-label="Fit selection"
-        className="control-button"
-        disabled={!hasSelection}
-        onClick={onFitSelection}
-        title="Fit selection"
-        type="button"
-      >
-        <Icon name="fitSelection" className="h-4 w-4" />
-      </button>
-      <div aria-hidden="true" className="mx-1 h-5 w-px bg-line" />
-      <button
-        aria-label="Zoom out"
-        className="control-button"
-        disabled={viewport.scale <= MIN_ZOOM}
-        onClick={() => zoomBy(1 / 1.2)}
-        title="Zoom out"
-        type="button"
-      >
-        <Icon name="minus" className="h-4 w-4" />
-      </button>
-      <span
-        aria-label={`Zoom level ${Math.round(viewport.scale * 100)} percent`}
-        className="min-w-[3.25rem] px-2 py-1 text-center text-xs font-semibold tabular-nums text-muted"
-      >
-        {Math.round(viewport.scale * 100)}%
-      </span>
-      <button
-        aria-label="Zoom in"
-        className="control-button"
-        disabled={viewport.scale >= MAX_ZOOM}
-        onClick={() => zoomBy(1.2)}
-        title="Zoom in"
-        type="button"
-      >
-        <Icon name="plus" className="h-4 w-4" />
-      </button>
-      <button
-        aria-label="Reset zoom and position"
-        className="control-button"
-        onClick={() => onChange({ x: 0, y: 0, scale: 1 })}
-        title="Reset view"
-        type="button"
-      >
-        <Icon name="reset" className="h-4 w-4" />
-      </button>
+    <div aria-label="Canvas zoom controls" className="editor-surface editor-zoom" role="group">
+      <IconButton disabled={viewport.scale <= MIN_ZOOM} icon="minus" label="Zoom out" onClick={() => zoomBy(1 / 1.2)} />
+      <EditorPopover label={`Zoom options, ${percentage}%`} trigger={<span className="editor-zoom-value">{percentage}%<Icon name="chevron" /></span>}>
+        {(close) => (
+          <>
+            <PopoverAction disabled={!hasObjects} icon="fit" label="Fit all objects" onClick={() => { onFitAll(); close() }} />
+            {hasSelection && <PopoverAction icon="fitSelection" label="Fit selection" onClick={() => { onFitSelection(); close() }} />}
+            <PopoverAction icon="reset" label="Reset view" onClick={() => { onChange({ x: 0, y: 0, scale: 1 }); close() }} />
+          </>
+        )}
+      </EditorPopover>
+      <IconButton disabled={viewport.scale >= MAX_ZOOM} icon="plus" label="Zoom in" onClick={() => zoomBy(1.2)} />
     </div>
   )
 }

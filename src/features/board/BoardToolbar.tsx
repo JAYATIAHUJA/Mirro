@@ -1,74 +1,73 @@
+import { useState } from 'react'
+import { EditorPopover, IconButton, PopoverAction, Separator } from '../../components/EditorControls'
 import { Icon } from '../../components/Icon'
 
 export type Tool =
-  | 'select'
-  | 'hand'
-  | 'sticky'
-  | 'rectangle'
-  | 'ellipse'
-  | 'text'
-  | 'connector'
-  | 'arrow'
-  | 'frame'
+  | 'select' | 'hand' | 'sticky' | 'rectangle' | 'ellipse' | 'text' | 'connector' | 'arrow' | 'frame'
 
 interface BoardToolbarProps {
   activeTool: Tool
   onChange: (tool: Tool) => void
 }
 
-const groups: { id: Tool; label: string }[][] = [
-  [
-    { id: 'select', label: 'Select and move' },
-    { id: 'hand', label: 'Pan canvas' },
-  ],
-  [
-    { id: 'sticky', label: 'Sticky note' },
-    { id: 'rectangle', label: 'Rectangle' },
-    { id: 'ellipse', label: 'Ellipse' },
-    { id: 'text', label: 'Text' },
-  ],
-  [
-    { id: 'connector', label: 'Connector' },
-    { id: 'arrow', label: 'Directional arrow' },
-    { id: 'frame', label: 'Frame' },
-  ],
-]
+const tools = {
+  select: { label: 'Select and move', key: 'V' },
+  hand: { label: 'Pan canvas', key: 'H / Space' },
+  sticky: { label: 'Sticky note', key: 'N' },
+  rectangle: { label: 'Rectangle', key: 'R' },
+  ellipse: { label: 'Ellipse', key: 'O' },
+  text: { label: 'Text', key: 'T' },
+  connector: { label: 'Connector' },
+  arrow: { label: 'Directional arrow' },
+  frame: { label: 'Frame' },
+} satisfies Record<Tool, { label: string; key?: string }>
 
-const shortcuts: Partial<Record<Tool, string>> = {
-  select: 'V',
-  hand: 'H / Space',
-  sticky: 'N',
-  rectangle: 'R',
-  ellipse: 'O',
-  text: 'T',
-}
+const shapes = ['rectangle', 'ellipse'] as const
+const lines = ['connector', 'arrow'] as const
 
 export function BoardToolbar({ activeTool, onChange }: BoardToolbarProps) {
+  const [lastShape, setLastShape] = useState<(typeof shapes)[number]>('rectangle')
+  const [lastLine, setLastLine] = useState<(typeof lines)[number]>('connector')
+  const shapeActive = activeTool === 'rectangle' || activeTool === 'ellipse'
+  const lineActive = activeTool === 'connector' || activeTool === 'arrow'
+  const choose = (tool: Tool) => {
+    if (tool === 'rectangle' || tool === 'ellipse') setLastShape(tool)
+    if (tool === 'connector' || tool === 'arrow') setLastLine(tool)
+    onChange(tool)
+  }
+  const button = (tool: 'select' | 'hand' | 'sticky' | 'text' | 'frame') => {
+    const { label, key } = tools[tool] as { label: string; key?: string }
+    return (
+      <IconButton
+        aria-keyshortcuts={key?.replace(' / ', ' ')}
+        aria-pressed={activeTool === tool}
+        icon={tool}
+        label={label}
+        onClick={() => choose(tool)}
+        shortcut={key}
+        tipSide="right"
+      />
+    )
+  }
+  const group = (label: string, options: readonly ('rectangle' | 'ellipse' | 'connector' | 'arrow')[], current: Tool, active: boolean) => (
+    <EditorPopover current={active} icon={current} label={label} placement="tools" tipSide="right" trigger={<Icon className="editor-tool-chevron" name="chevron" />}>
+      {(close) => options.map((tool) => {
+        const { label: name, key } = tools[tool] as { label: string; key?: string }
+        return <PopoverAction aria-pressed={activeTool === tool} icon={tool} key={tool} label={name} onClick={() => { choose(tool); close() }} shortcut={key} />
+      })}
+    </EditorPopover>
+  )
+
   return (
-    <div
-      aria-label="Canvas tools"
-      className="absolute left-5 top-1/2 z-20 flex -translate-y-1/2 flex-col gap-1 rounded-2xl border border-line bg-panel p-1.5 shadow-toolbar max-sm:bottom-4 max-sm:left-1/2 max-sm:right-auto max-sm:top-auto max-sm:max-w-[calc(100vw-1rem)] max-sm:-translate-x-1/2 max-sm:translate-y-0 max-sm:flex-row max-sm:overflow-x-auto max-sm:rounded-xl max-sm:p-1 no-scrollbar"
-      role="toolbar"
-    >
-      {groups.map((group, groupIndex) => (
-        <div className="flex flex-col gap-1 max-sm:flex-row" key={groupIndex}>
-          {groupIndex > 0 && <div aria-hidden="true" className="mx-2 my-1 h-px bg-line max-sm:mx-0.5 max-sm:my-2 max-sm:h-5 max-sm:w-px" />}
-          {group.map((tool) => (
-            <button
-              aria-label={tool.label}
-              aria-keyshortcuts={shortcuts[tool.id]?.replace(' / ', ' ')}
-              aria-pressed={activeTool === tool.id}
-              className={`tool-button ${activeTool === tool.id ? 'tool-button-active' : ''}`}
-              key={tool.id}
-              onClick={() => onChange(tool.id)}
-              title={shortcuts[tool.id] ? `${tool.label} (${shortcuts[tool.id]})` : tool.label}
-              type="button"
-            >
-              <Icon name={tool.id} />
-            </button>
-          ))}
-        </div>
-      ))}
+    <div aria-label="Canvas tools" className="editor-surface editor-tools" role="group">
+      {button('select')}
+      {button('hand')}
+      <Separator />
+      {button('sticky')}
+      {button('text')}
+      {group('Shapes', shapes, shapeActive ? activeTool : lastShape, shapeActive)}
+      {group('Lines', lines, lineActive ? activeTool : lastLine, lineActive)}
+      {button('frame')}
     </div>
   )
 }

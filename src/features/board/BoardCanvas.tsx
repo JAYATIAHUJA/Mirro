@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import {
   Arrow,
   Circle,
@@ -41,6 +41,9 @@ import type { Tool } from './BoardToolbar'
 const NOTE_HINT = 'Double-click to add a thought'
 const OBJECT_TEXT_INSET = 14
 const CONNECTOR_BIND_DISTANCE = 24
+const SELECTION_INK = '#5546b8'
+const HANDLE_FILL = '#fffdfa'
+const BOARD_FONT = 'system-ui, "Segoe UI", sans-serif'
 
 interface BoardCanvasProps {
   board: BoardState
@@ -60,6 +63,7 @@ interface BoardCanvasProps {
   onSelect: (ids: string[]) => void
   onTextChange: (id: string, text: string) => void
   onTextEditEnd: () => void
+  onBusyChange: (busy: boolean) => void
   onRegisterCancel: (cancel: () => void) => void
   onViewportChange: (viewport: Viewport) => void
 }
@@ -101,6 +105,7 @@ export function BoardCanvas({
   onSelect,
   onTextChange,
   onTextEditEnd,
+  onBusyChange,
   onRegisterCancel,
   onViewportChange,
 }: BoardCanvasProps) {
@@ -120,6 +125,8 @@ export function BoardCanvas({
   const [connectorPreview, setConnectorPreview] = useState<ConnectorPreview | null>(null)
   const [resizePreview, setResizePreview] = useState<ResizePreview | null>(null)
   const editingObject = board.objects.find((object) => object.id === editingObjectId)
+  const busy = Boolean(editingObject || marquee || dragPreview || connectorPreview || resizePreview)
+  useLayoutEffect(() => onBusyChange(busy), [busy, onBusyChange])
   const selectedObject = selectedIds.length === 1
     ? board.objects.find((object) => object.id === selectedIds[0])
     : undefined
@@ -167,7 +174,7 @@ export function BoardCanvas({
     const group = selected ? groupRefs.current.get(selected.id) : undefined
     transformer?.nodes(group && editingObjectId === null ? [group] : [])
     transformer?.getLayer()?.batchDraw()
-  }, [selectedObject, editingObjectId, board.objects])
+  }, [activeTool, selectedObject, editingObjectId, board.objects])
 
   const setGroupRef = useCallback((id: string, node: KonvaGroup | null) => {
     if (node) groupRefs.current.set(id, node)
@@ -425,9 +432,10 @@ export function BoardCanvas({
       role="region"
       tabIndex={interactive ? 0 : -1}
       style={{
-        backgroundSize: `${24 * viewport.scale}px ${24 * viewport.scale}px`,
+        '--grid-opacity': Math.min(0.55, 0.04 + 0.51 * viewport.scale),
+        backgroundSize: `${26 * viewport.scale}px ${26 * viewport.scale}px`,
         backgroundPosition: `${viewport.x}px ${viewport.y}px`,
-      }}
+      } as CSSProperties}
     >
       {dimensions.width > 0 && dimensions.height > 0 && (
         <Stage
@@ -482,9 +490,9 @@ export function BoardCanvas({
             {marquee && (
               <Rect
                 dash={[5 / viewport.scale, 4 / viewport.scale]}
-                fill="rgba(89, 83, 200, 0.08)"
+                fill="rgba(85, 70, 184, 0.08)"
                 listening={false}
-                stroke="#5953c8"
+                stroke={SELECTION_INK}
                 strokeWidth={1 / viewport.scale}
                 {...marquee}
               />
@@ -499,7 +507,7 @@ export function BoardCanvas({
                   connectorDraft.current.x,
                   connectorDraft.current.y,
                 ]}
-                stroke="#5953c8"
+                stroke={SELECTION_INK}
                 strokeWidth={2 / viewport.scale}
               />
             )}
@@ -509,12 +517,13 @@ export function BoardCanvas({
               activeTool === 'select' &&
               editingObjectId === null && (
               <Transformer
-                anchorFill="#fffefa"
-                anchorSize={10 / viewport.scale}
-                anchorStroke="#5953c8"
-                borderDash={[4 / viewport.scale, 3 / viewport.scale]}
-                borderStroke="#5953c8"
-                borderStrokeWidth={1 / viewport.scale}
+                anchorFill={HANDLE_FILL}
+                anchorSize={9}
+                anchorStroke={SELECTION_INK}
+                anchorStrokeWidth={1.25}
+                anchorCornerRadius={2}
+                borderStroke={SELECTION_INK}
+                borderStrokeWidth={1}
                 boundBoxFunc={(oldBox, newBox) =>
                   newBox.width < MIN_OBJECT_SIZE || newBox.height < MIN_OBJECT_SIZE ? oldBox : newBox
                 }
@@ -639,15 +648,15 @@ function CanvasBox({
     >
       {object.type === 'sticky' && (
         <Rect
-          cornerRadius={8}
+          cornerRadius={4}
           fill={object.fill}
           height={object.h}
-          shadowBlur={selected ? 15 : emphasized ? 12 : 10}
+          shadowBlur={7}
           shadowColor="#302c21"
-          shadowOffset={{ x: 0, y: 3 }}
-          shadowOpacity={selected ? 0.12 : emphasized ? 0.1 : 0.07}
-          stroke={emphasized ? '#5953c8' : object.stroke}
-          strokeWidth={emphasized ? 2 / viewportScale : object.strokeWidth}
+          shadowOffset={{ x: 0, y: 2 }}
+          shadowOpacity={0.1}
+          stroke={emphasized ? SELECTION_INK : object.stroke}
+          strokeWidth={emphasized ? 1.35 / viewportScale : object.strokeWidth}
           width={object.w}
         />
       )}
@@ -655,8 +664,8 @@ function CanvasBox({
         <Rect
           fill={object.fill}
           height={object.h}
-          stroke={emphasized ? '#5953c8' : object.stroke}
-          strokeWidth={emphasized ? 2 / viewportScale : object.strokeWidth}
+          stroke={emphasized ? SELECTION_INK : object.stroke}
+          strokeWidth={emphasized ? 1.35 / viewportScale : object.strokeWidth}
           width={object.w}
         />
       )}
@@ -664,8 +673,8 @@ function CanvasBox({
         <Ellipse
           fill={object.fill}
           height={object.h}
-          stroke={emphasized ? '#5953c8' : object.stroke}
-          strokeWidth={emphasized ? 2 / viewportScale : object.strokeWidth}
+          stroke={emphasized ? SELECTION_INK : object.stroke}
+          strokeWidth={emphasized ? 1.35 / viewportScale : object.strokeWidth}
           width={object.w}
           x={object.w / 2}
           y={object.h / 2}
@@ -676,10 +685,11 @@ function CanvasBox({
           <Rect
             fill={object.fill}
             height={object.h}
-            stroke={emphasized ? '#5953c8' : object.stroke}
-            strokeWidth={emphasized ? 2 / viewportScale : object.strokeWidth}
+            stroke={emphasized ? SELECTION_INK : object.stroke}
+            strokeWidth={emphasized ? 1.35 / viewportScale : object.strokeWidth}
             width={object.w}
           />
+          <Rect fill="rgba(49, 42, 64, 0.045)" height={Math.min(object.h, FRAME_HEADER_HEIGHT)} listening={false} width={object.w} />
           <Line
             listening={false}
             points={[0, FRAME_HEADER_HEIGHT, object.w, FRAME_HEADER_HEIGHT]}
@@ -692,7 +702,7 @@ function CanvasBox({
         <Rect
           fill="rgba(255,255,255,0.01)"
           height={object.h}
-          stroke={emphasized ? '#5953c8' : 'rgba(0,0,0,0)'}
+          stroke={emphasized ? SELECTION_INK : 'rgba(0,0,0,0)'}
           strokeWidth={emphasized ? 1 / viewportScale : 0}
           width={object.w}
         />
@@ -701,7 +711,7 @@ function CanvasBox({
         <Text
           align={object.textAlign}
           fill={object.text ? object.textColor : '#827a65'}
-          fontFamily="Inter, ui-sans-serif, system-ui, sans-serif"
+          fontFamily={BOARD_FONT}
           fontSize={object.fontSize}
           height={Math.max(1, object.h - textInset(object) * 2)}
           listening={false}
@@ -718,7 +728,7 @@ function CanvasBox({
         <Text
           align={object.textAlign}
           fill={object.textColor}
-          fontFamily="Inter, ui-sans-serif, system-ui, sans-serif"
+          fontFamily={BOARD_FONT}
           fontSize={object.fontSize}
           height={object.h}
           listening={false}
@@ -733,13 +743,15 @@ function CanvasBox({
       {object.type === 'frame' && (
         <Text
           fill={object.textColor}
-          fontFamily="Inter, ui-sans-serif, system-ui, sans-serif"
+          fontFamily={BOARD_FONT}
           fontSize={object.fontSize}
           fontStyle="600"
           height={FRAME_HEADER_HEIGHT}
           listening={false}
           text={object.text}
           verticalAlign="middle"
+          wrap="none"
+          ellipsis
           width={object.w - 24}
           x={12}
           y={0}
@@ -842,7 +854,7 @@ function CanvasConnector({
           pointerLength={10 / viewportScale}
           pointerWidth={9 / viewportScale}
           points={points}
-          stroke={emphasized ? '#5953c8' : connector.stroke}
+          stroke={emphasized ? SELECTION_INK : connector.stroke}
           strokeWidth={(selected ? connector.strokeWidth + 1 : hovered ? connector.strokeWidth + 0.5 : connector.strokeWidth) / viewportScale}
         />
       ) : (
@@ -851,7 +863,7 @@ function CanvasConnector({
           hitStrokeWidth={hitPadding}
           onDragEnd={finishBodyDrag}
           points={points}
-          stroke={emphasized ? '#5953c8' : connector.stroke}
+          stroke={emphasized ? SELECTION_INK : connector.stroke}
           strokeWidth={(selected ? connector.strokeWidth + 1 : hovered ? connector.strokeWidth + 0.5 : connector.strokeWidth) / viewportScale}
         />
       )}
@@ -859,7 +871,7 @@ function CanvasConnector({
         <>
           <Circle
             draggable
-            fill="#fffefa"
+            fill={HANDLE_FILL}
             onMouseDown={(event) => { event.cancelBubble = true }}
             onDragEnd={(event) =>
               onEndpointDragEnd('start', {
@@ -874,14 +886,14 @@ function CanvasConnector({
               })
             }
             radius={5 / viewportScale}
-            stroke="#5953c8"
+            stroke={SELECTION_INK}
             strokeWidth={1.5 / viewportScale}
             x={startPoint.x - connectorBounds.x}
             y={startPoint.y - connectorBounds.y}
           />
           <Circle
             draggable
-            fill="#fffefa"
+            fill={HANDLE_FILL}
             onMouseDown={(event) => { event.cancelBubble = true }}
             onDragEnd={(event) =>
               onEndpointDragEnd('end', {
@@ -896,7 +908,7 @@ function CanvasConnector({
               })
             }
             radius={5 / viewportScale}
-            stroke="#5953c8"
+            stroke={SELECTION_INK}
             strokeWidth={1.5 / viewportScale}
             x={endPoint.x - connectorBounds.x}
             y={endPoint.y - connectorBounds.y}

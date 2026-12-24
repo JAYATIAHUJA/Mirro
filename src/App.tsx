@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
+import { IconButton, Separator } from './components/EditorControls'
 import { Icon } from './components/Icon'
 import { BoardCanvas } from './features/board/BoardCanvas'
 import { BoardToolbar, type Tool } from './features/board/BoardToolbar'
 import {
-  COLOR_SWATCHES,
   createInitialBoard,
   getMovementIds,
-  TEXT_COLORS,
   type BoardAction,
   type BoardState,
   type CanvasObject,
@@ -23,6 +22,7 @@ import { boardHistoryReducer, createBoardHistory } from './features/board/boardH
 import { cloneClipboard, createClipboard, type BoardClipboard } from './features/board/boardOperations'
 import { clearSavedBoard, loadBoard, saveBoard } from './features/board/boardStorage'
 import { fitBounds, screenToWorld, type Viewport } from './features/board/coordinates'
+import { SelectionToolbar } from './features/board/SelectionToolbar'
 import { ZoomControls } from './features/board/ZoomControls'
 import { createSampleBoard } from './features/board/sampleBoard'
 
@@ -42,6 +42,8 @@ export default function App() {
   const [isLoaded, setIsLoaded] = useState(false)
   const [isDirty, setIsDirty] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const [canvasBusy, setCanvasBusy] = useState(false)
+  const helpButtonRef = useRef<HTMLButtonElement>(null)
   const clipboardRef = useRef<BoardClipboard | null>(null)
   const saveRevision = useRef(0)
   const spacePanTool = useRef<Tool | null>(null)
@@ -64,6 +66,10 @@ export default function App() {
   const selectedObject = selectedIds.length === 1
     ? board.objects.find((object) => object.id === selectedIds[0])
     : undefined
+
+  const selectionBounds = selectedIds.length > 0 && activeTool === 'select' && !canvasBusy
+    ? combinedBounds(selectedObject ? [selectedObject] : board.objects.filter((object) => selectedIds.includes(object.id)), board.objects)
+    : null
 
   useEffect(() => {
     let active = true
@@ -514,6 +520,7 @@ export default function App() {
         activeTool={activeTool}
         board={board}
         interactive={isLoaded}
+        onBusyChange={setCanvasBusy}
         onConnectorEndpointChange={(id, endpointName, endpoint) =>
           updateBoard({ type: 'connector/endpointChanged', id, endpointName, endpoint })
         }
@@ -530,19 +537,14 @@ export default function App() {
         viewport={viewport}
       />
 
-      <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between p-4 sm:p-5">
-        <div className="pointer-events-auto flex h-12 items-center gap-3 rounded-2xl border border-line bg-panel px-3 shadow-toolbar max-sm:gap-2 max-sm:px-2 mobile-header">
-          <div
-            aria-hidden="true"
-            className="flex h-7 w-7 items-center justify-center rounded-[9px] bg-accent text-[13px] font-bold tracking-tight text-white"
-          >
-            M
-          </div>
-          <span aria-hidden="true" className="h-5 w-px bg-line" />
+      <header className="editor-header">
+        <div className="editor-board-identity">
+          <img alt="Mirro" className="editor-mark" height={26} src="/favicon.svg" width={26} />
+          <Separator />
           <label className="sr-only" htmlFor="board-title">Board title</label>
           <input
             autoComplete="off"
-            className="w-28 border-0 bg-transparent text-sm font-semibold tracking-[-0.01em] text-ink outline-none placeholder:text-muted focus-visible:ring-2 focus-visible:ring-accent/40 sm:w-48 mobile-title"
+            className="editor-title"
             id="board-title"
             maxLength={80}
             onBlur={() => {
@@ -552,52 +554,24 @@ export default function App() {
             onChange={(event) => setTitle(event.target.value)}
             value={board.title}
           />
-          <span aria-hidden="true" className="h-5 w-px bg-line" />
-          <button
-            aria-label="Undo"
-            className="control-button mobile-hide-control"
-            disabled={history.past.length === 0}
-            onClick={undo}
-            title="Undo"
-            type="button"
-          >
-            <Icon name="undo" className="h-4 w-4" />
-          </button>
-          <button
-            aria-label="Redo"
-            className="control-button mobile-hide-control"
-            disabled={history.future.length === 0}
-            onClick={redo}
-            title="Redo"
-            type="button"
-          >
-            <Icon name="redo" className="h-4 w-4" />
-          </button>
-          <button
-            aria-controls="keyboard-shortcuts-panel"
-            aria-expanded={shortcutsOpen}
-            aria-label="Keyboard shortcuts"
-            className={`control-button ${shortcutsOpen ? 'tool-button-active' : ''}`}
-            onClick={() => setShortcutsOpen((open) => !open)}
-            title="Keyboard shortcuts (?)"
-            type="button"
-          >
-            <Icon name="help" className="h-4 w-4" />
-          </button>
         </div>
-
-        <div aria-label={saveMessage} aria-live="polite" className="pointer-events-auto mt-1 flex min-h-9 items-center gap-1.5 rounded-xl border border-line/80 bg-panel/90 px-2.5 text-[11px] font-medium text-muted shadow-sm backdrop-blur mobile-save-status" role="status">
-          <Icon
-            className={`h-3.5 w-3.5 mobile-save-icon ${saveStatus === 'error' ? 'text-amber-700' : saveStatus === 'saved' ? 'text-emerald-700' : 'text-muted'}`}
-            name={saveStatus === 'error' ? 'warning' : saveStatus === 'saved' ? 'check' : 'sticky'}
-          />
-          <span className="sr-only sm:not-sr-only">
-            {saveMessage}
-          </span>
+        <div className="editor-header-actions">
+          <div className="editor-save" data-status={saveStatus} role="status" aria-live="polite" title={saveMessage}>
+            <Icon name={saveStatus === 'error' ? 'warning' : saveStatus === 'saved' ? 'check' : 'device'} />
+            <span>{saveMessage}</span>
+          </div>
+          <Separator />
+          <IconButton disabled={history.past.length === 0} icon="undo" label="Undo" onClick={undo} shortcut="Ctrl/⌘ Z" tipSide="below" />
+          <IconButton disabled={history.future.length === 0} icon="redo" label="Redo" onClick={redo} shortcut="Ctrl/⌘ Shift Z" tipSide="below" />
+          <IconButton aria-controls={shortcutsOpen ? 'keyboard-shortcuts-panel' : undefined} aria-expanded={shortcutsOpen}
+            icon="help" label="Keyboard shortcuts" onClick={() => setShortcutsOpen((open) => !open)} ref={helpButtonRef} shortcut="?" tipSide="below" />
         </div>
       </header>
 
-      {shortcutsOpen && <KeyboardShortcutsPanel onClose={() => setShortcutsOpen(false)} />}
+      {shortcutsOpen && <KeyboardShortcutsPanel onClose={() => {
+        setShortcutsOpen(false)
+        helpButtonRef.current?.focus()
+      }} />}
       {saveStatus === 'error' && !needsRecovery && (
         <div
           className="absolute right-4 top-16 z-30 flex max-w-[min(26rem,calc(100vw-2rem))] items-start gap-3 rounded-xl border border-rose-200 bg-white px-3 py-2.5 text-xs text-rose-900 shadow-toolbar"
@@ -618,41 +592,31 @@ export default function App() {
       )}
 
       {isLoaded && !needsRecovery && board.objects.length === 0 && (
-        <section
-          aria-label="Getting started"
-          className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center px-4"
-        >
-          <div className="pointer-events-auto w-full max-w-sm rounded-2xl border border-line bg-panel/95 p-5 text-center shadow-toolbar backdrop-blur">
-            <p className="text-sm font-semibold text-ink">A clear space for your next idea</p>
-            <p className="mt-1.5 text-xs leading-5 text-muted">
-              Add a note to begin, or explore a small example with notes, shapes, connections, and frames.
-            </p>
-            <div className="mt-4 flex flex-wrap justify-center gap-2">
-              <button
-                className="rounded-lg bg-accent px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-accent/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-                onClick={addFirstNote}
-                type="button"
-              >
-                Add a sticky note
-              </button>
-              <button
-                className="rounded-lg border border-line bg-white px-3 py-2 text-xs font-semibold text-ink transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-                onClick={loadExampleBoard}
-                type="button"
-              >
-                Load example board
-              </button>
-            </div>
-            <p className="mt-3 text-[11px] text-muted">
-              Select <kbd>V</kbd> · Pan <kbd>H</kbd> or <kbd>Space</kbd> · Note <kbd>N</kbd> · Shortcuts <kbd>?</kbd>
-            </p>
+        <section aria-label="Getting started" className="editor-empty">
+          <svg aria-hidden="true" className="editor-empty-art" fill="none" viewBox="0 0 104 72">
+            <path d="M13 25v-8h8m62 0h8v8m0 22v8h-8m-62 0h-8v-8" stroke="currentColor" strokeWidth="1.5" />
+            <rect x="32" y="26" width="42" height="31" rx="3" fill="var(--color-panel)" stroke="currentColor" transform="rotate(8 32 26)" />
+            <rect x="25" y="16" width="42" height="34" rx="3" fill="var(--color-iris-wash)" stroke="var(--color-accent)" transform="rotate(-8 25 16)" />
+            <path d="m34 27 22-3m-21 10 15-2" stroke="var(--color-accent)" strokeLinecap="round" strokeWidth="1.5" />
+          </svg>
+          <h1>Start with an idea</h1>
+          <p>Put a thought on the board and build from there.</p>
+          <div className="editor-empty-actions">
+            <button className="editor-primary" onClick={addFirstNote} type="button">
+              <Icon name="sticky" /> Add a sticky note
+            </button>
+            <button className="editor-secondary" onClick={loadExampleBoard} type="button">
+              <Icon name="example" /> Load example board
+            </button>
           </div>
         </section>
       )}
 
       <BoardToolbar activeTool={activeTool} onChange={setActiveTool} />
-      {selectedObject && (
-        <ObjectStyleToolbar
+      {selectionBounds && (
+        <SelectionToolbar
+          bounds={selectionBounds}
+          count={selectedIds.length}
           object={selectedObject}
           onChange={applyStyle}
           onCloseGroup={closeHistoryGroup}
@@ -660,14 +624,7 @@ export default function App() {
           onDelete={deleteSelection}
           onDuplicate={duplicateSelection}
           onLayerChange={changeSelectionLayer}
-        />
-      )}
-      {selectedIds.length > 1 && (
-        <SelectionActions
-          onCopy={copySelection}
-          onDelete={deleteSelection}
-          onDuplicate={duplicateSelection}
-          onLayerChange={changeSelectionLayer}
+          viewport={viewport}
         />
       )}
       <ZoomControls
@@ -710,6 +667,8 @@ export default function App() {
 }
 
 function KeyboardShortcutsPanel({ onClose }: { onClose: () => void }) {
+  const panelRef = useRef<HTMLElement>(null)
+  useEffect(() => { panelRef.current?.focus({ preventScroll: true }) }, [])
   const shortcuts = [
     ['Select and move', 'V'],
     ['Pan canvas', 'H or Space'],
@@ -728,8 +687,7 @@ function KeyboardShortcutsPanel({ onClose }: { onClose: () => void }) {
   return (
     <section
       aria-label="Keyboard shortcuts"
-      aria-modal="false"
-      className="absolute left-4 top-16 z-30 w-[min(22rem,calc(100vw-2rem))] rounded-2xl border border-line bg-panel p-4 shadow-toolbar sm:left-auto sm:right-5"
+      className="editor-surface editor-help"
       id="keyboard-shortcuts-panel"
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
@@ -737,225 +695,23 @@ function KeyboardShortcutsPanel({ onClose }: { onClose: () => void }) {
           onClose()
         }
       }}
+      ref={panelRef}
       role="dialog"
+      tabIndex={-1}
     >
-      <div className="flex items-center justify-between">
-        <h2 className="text-sm font-semibold text-ink">Keyboard shortcuts</h2>
-        <button
-          aria-label="Close keyboard shortcuts"
-          className="rounded-lg px-2 py-1 text-xs font-medium text-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-          onClick={onClose}
-          type="button"
-        >
-          Close
-        </button>
+      <div className="editor-help-heading">
+        <h2>Keyboard shortcuts</h2>
+        <IconButton icon="close" label="Close keyboard shortcuts" onClick={onClose} tipSide="below" />
       </div>
-      <dl className="mt-3 space-y-2">
+      <dl>
         {shortcuts.map(([action, keys]) => (
-          <div className="flex items-center justify-between gap-3 text-xs" key={action}>
-            <dt className="text-muted">{action}</dt>
-            <dd className="text-right font-medium text-ink">{keys}</dd>
+          <div key={action}>
+            <dt>{action}</dt>
+            <dd><kbd>{keys}</kbd></dd>
           </div>
         ))}
       </dl>
-      <p className="mt-3 border-t border-line pt-3 text-[11px] leading-4 text-muted">
-        Shortcuts pause while you type in a text field.
-      </p>
-    </section>
-  )
-}
-
-interface ObjectStyleToolbarProps {
-  object: CanvasObject
-  onChange: (style: ObjectStylePatch) => void
-  onCloseGroup: () => void
-  onCopy: () => void
-  onDuplicate: () => void
-  onDelete: () => void
-  onLayerChange: (direction: 'forward' | 'backward') => void
-}
-
-function ObjectStyleToolbar({
-  object,
-  onChange,
-  onCloseGroup,
-  onCopy,
-  onDuplicate,
-  onDelete,
-  onLayerChange,
-}: ObjectStyleToolbarProps) {
-  const hasFill = object.type !== 'connector' && object.type !== 'text'
-  const hasText = object.type !== 'connector'
-  const currentFill = object.type === 'connector' || object.type === 'text' ? undefined : object.fill
-  const currentStroke = object.type === 'connector'
-    ? object.stroke
-    : object.type === 'text' ? undefined : object.stroke
-  const currentTextColor = object.type === 'connector' ? undefined : object.textColor
-  const borderWidth = object.type === 'text' ? 1 : object.strokeWidth
-
-  return (
-    <section
-      aria-label="Object formatting"
-      className="absolute left-1/2 top-[5.25rem] z-20 flex max-w-[calc(100vw-10rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-xl border border-line bg-panel/95 px-2.5 py-2 shadow-toolbar backdrop-blur max-sm:top-16 max-sm:max-w-[calc(100vw-1rem)] max-sm:gap-1.5 max-sm:px-2"
-    >
-      {hasFill && (
-        <div aria-label="Fill color" className="flex items-center gap-1" role="group">
-          {COLOR_SWATCHES.map((swatch) => (
-            <button
-              aria-label={`Set fill ${swatch.name}`}
-              aria-pressed={currentFill === swatch.value}
-              className={`h-6 w-6 rounded-full border transition-transform hover:scale-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${currentFill === swatch.value ? 'ring-2 ring-accent ring-offset-1' : 'border-black/10'}`}
-              key={swatch.value}
-              onClick={() => onChange({ fill: swatch.value })}
-              style={{ backgroundColor: swatch.value }}
-              title={swatch.name}
-              type="button"
-            />
-          ))}
-        </div>
-      )}
-      {currentStroke && (
-        <>
-          <span aria-hidden="true" className="h-6 w-px bg-line" />
-          <div aria-label="Border color" className="flex items-center gap-1" role="group">
-            {TEXT_COLORS.map((color) => (
-              <button
-                aria-label={`Set border ${color}`}
-                aria-pressed={currentStroke === color}
-                className={`h-5 w-5 rounded-full border border-black/10 transition-transform hover:scale-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${currentStroke === color ? 'ring-2 ring-accent ring-offset-1' : ''}`}
-                key={color}
-                onClick={() => onChange({ stroke: color })}
-                style={{ backgroundColor: color }}
-                type="button"
-              />
-            ))}
-          </div>
-          <input
-            aria-label={object.type === 'connector' ? 'Line width' : 'Border width'}
-            className="h-1 w-16 accent-accent"
-            max={6}
-            min={1}
-            onChange={(event) => onChange({ strokeWidth: Number(event.target.value) })}
-            onKeyUp={onCloseGroup}
-            onPointerUp={onCloseGroup}
-            title={object.type === 'connector' ? 'Line width' : 'Border width'}
-            type="range"
-            value={borderWidth}
-          />
-        </>
-      )}
-      {hasText && (
-        <>
-          <span aria-hidden="true" className="h-6 w-px bg-line" />
-          <div aria-label="Text color" className="flex items-center gap-1" role="group">
-            {TEXT_COLORS.map((color) => (
-              <button
-                aria-label={`Set text color ${color}`}
-                aria-pressed={currentTextColor === color}
-                className={`h-5 w-5 rounded-full border border-black/10 transition-transform hover:scale-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${object.textColor === color ? 'ring-2 ring-accent ring-offset-1' : ''}`}
-                key={color}
-                onClick={() => onChange({ textColor: color })}
-                style={{ backgroundColor: color }}
-                type="button"
-              />
-            ))}
-          </div>
-          <select
-            aria-label="Text size"
-            className="h-8 rounded-lg border border-line bg-panel px-2 text-xs text-ink focus-visible:outline-2 focus-visible:outline-accent"
-            onChange={(event) => onChange({ fontSize: Number(event.target.value) })}
-            value={object.fontSize}
-          >
-            {[12, 14, 15, 16, 20, 24, 32, 40].map((size) => (
-              <option key={size} value={size}>{size}px</option>
-            ))}
-          </select>
-          <div aria-label="Text alignment" className="flex items-center rounded-lg border border-line p-0.5" role="group">
-            {(['left', 'center', 'right'] as const).map((align) => (
-              <button
-                aria-label={`Align ${align}`}
-                aria-pressed={object.textAlign === align}
-                className={`rounded-md px-2 py-1 text-[11px] capitalize transition-colors ${object.textAlign === align ? 'bg-accent/10 text-accent' : 'text-muted hover:bg-hover hover:text-ink'}`}
-                key={align}
-                onClick={() => onChange({ textAlign: align })}
-                type="button"
-              >
-                {align}
-              </button>
-            ))}
-          </div>
-        </>
-      )}
-      {object.type === 'connector' && (
-        <>
-          <span aria-hidden="true" className="h-6 w-px bg-line" />
-          <button
-            aria-label={object.arrowHead === 'end' ? 'Remove arrowhead' : 'Add arrowhead'}
-            aria-pressed={object.arrowHead === 'end'}
-            className="rounded-lg px-2 py-1 text-xs font-medium text-muted transition-colors hover:bg-hover hover:text-ink"
-            onClick={() => onChange({ arrowHead: object.arrowHead === 'end' ? 'none' : 'end' })}
-            type="button"
-          >
-            {object.arrowHead === 'end' ? 'Arrow on' : 'Add arrow'}
-          </button>
-        </>
-      )}
-      <span aria-hidden="true" className="h-6 w-px bg-line" />
-      <ObjectActions
-        onCopy={onCopy}
-        onDelete={onDelete}
-        onDuplicate={onDuplicate}
-        onLayerChange={onLayerChange}
-      />
-    </section>
-  )
-}
-
-interface ObjectActionsProps {
-  onCopy: () => void
-  onDuplicate: () => void
-  onDelete: () => void
-  onLayerChange: (direction: 'forward' | 'backward') => void
-}
-
-function ObjectActions({
-  onCopy,
-  onDuplicate,
-  onDelete,
-  onLayerChange,
-}: ObjectActionsProps) {
-  return (
-    <div aria-label="Object actions" className="flex items-center gap-0.5" role="group">
-      <button aria-label="Copy" className="control-button" onClick={onCopy} title="Copy" type="button">
-        <Icon name="copy" className="h-4 w-4" />
-      </button>
-      <button aria-label="Duplicate" className="control-button" onClick={onDuplicate} title="Duplicate" type="button">
-        <Icon name="duplicate" className="h-4 w-4" />
-      </button>
-      <button aria-label="Bring forward" className="control-button" onClick={() => onLayerChange('forward')} title="Bring forward" type="button">
-        <Icon name="forward" className="h-4 w-4" />
-      </button>
-      <button aria-label="Send backward" className="control-button" onClick={() => onLayerChange('backward')} title="Send backward" type="button">
-        <Icon name="backward" className="h-4 w-4" />
-      </button>
-      <button aria-label="Delete" className="control-button text-rose-700 hover:bg-rose-50" onClick={onDelete} title="Delete" type="button">
-        <Icon name="delete" className="h-4 w-4" />
-      </button>
-    </div>
-  )
-}
-
-type SelectionActionsProps = ObjectActionsProps
-
-function SelectionActions(props: SelectionActionsProps) {
-  return (
-    <section
-      aria-label="Selection actions"
-      className="absolute left-1/2 top-[5.25rem] z-20 flex -translate-x-1/2 items-center gap-1 rounded-xl border border-line bg-panel/95 px-2 py-1.5 shadow-toolbar backdrop-blur max-sm:top-16 max-sm:max-w-[calc(100vw-1rem)] max-sm:gap-0.5 max-sm:px-1"
-    >
-      <span className="px-2 text-xs font-medium text-muted">Multiple selected</span>
-      <span aria-hidden="true" className="h-6 w-px bg-line" />
-      <ObjectActions {...props} />
+      <p>Shortcuts pause while you type in a text field.</p>
     </section>
   )
 }

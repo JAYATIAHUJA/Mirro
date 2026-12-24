@@ -23,6 +23,16 @@ export type IconName =
   | 'fit'
   | 'fitSelection'
   | 'help'
+  | 'chevron'
+  | 'more'
+  | 'fill'
+  | 'stroke'
+  | 'align-left'
+  | 'align-center'
+  | 'align-right'
+  | 'device'
+  | 'close'
+  | 'example'
 
 interface IconProps {
   name: IconName
@@ -43,7 +53,7 @@ export function Icon({ name, className = 'h-5 w-5' }: IconProps) {
 
   switch (name) {
     case 'select':
-      return <svg {...shared}><path d="m6 3 12 11-6 .5-2.5 5.5L6 3Z" /><path d="m13 14 4 6" /></svg>
+      return <svg {...shared}><path d="m5 3 14 10-7 1-3 6L5 3Z" /></svg>
     case 'hand':
       return <svg {...shared}><path d="M8 11V5.5a1.5 1.5 0 0 1 3 0V10" /><path d="M11 9V4.5a1.5 1.5 0 0 1 3 0V10" /><path d="M14 9.5V6a1.5 1.5 0 0 1 3 0v7" /><path d="M8 10.5 6.7 9.2a1.7 1.7 0 0 0-2.4 2.4l4.8 6.1A4 4 0 0 0 12.2 19h2.3a4 4 0 0 0 4-4v-2" /></svg>
     case 'sticky':
@@ -59,7 +69,7 @@ export function Icon({ name, className = 'h-5 w-5' }: IconProps) {
     case 'arrow':
       return <svg {...shared}><path d="M5 18 19 6M11 6h8v8" /></svg>
     case 'frame':
-      return <svg {...shared}><rect x="4" y="5" width="16" height="14" rx="2" /><path d="M4 9h16" /></svg>
+      return <svg {...shared}><path d="M4 9V5h5m6 0h5v4m0 6v4h-5m-6 0H4v-4M8 9h8" /></svg>
     case 'minus':
       return <svg {...shared}><path d="M5 12h14" /></svg>
     case 'plus':
@@ -81,14 +91,34 @@ export function Icon({ name, className = 'h-5 w-5' }: IconProps) {
     case 'delete':
       return <svg {...shared}><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" /></svg>
     case 'forward':
-      return <svg {...shared}><path d="M4 17h7V7" /><path d="m8 11 3-4 3 4" /><path d="M14 17h6" /></svg>
+      return <svg {...shared}><path d="m3 9 9-5 9 5-9 5-9-5Zm1 5 8 4 8-4m-16 4 8 4 8-4" /></svg>
     case 'backward':
-      return <svg {...shared}><path d="M4 17h6V7" /><path d="m7 11 3-4 3 4" /><path d="M14 17h6" /></svg>
+      return <svg {...shared}><path d="m4 6 8-4 8 4M4 10l8-4 8 4M3 15l9-5 9 5-9 5-9-5Z" /></svg>
     case 'fit':
       return <svg {...shared}><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /><path d="m4 4 6 6m10-6-6 6M4 20l6-6m10 6-6-6" /></svg>
     case 'fitSelection':
       return <svg {...shared}><rect x="5" y="5" width="14" height="14" rx="2" /><path d="M9 9h6v6H9zM3 9V5a2 2 0 0 1 2-2h4M21 9V5a2 2 0 0 0-2-2h-4M3 15v4a2 2 0 0 0 2 2h4M21 15v4a2 2 0 0 1-2 2h-4" /></svg>
     case 'help':
       return <svg {...shared}><circle cx="12" cy="12" r="9" /><path d="M9.6 9a2.5 2.5 0 1 1 4.6 1.3c-.8 1.1-2.2 1.4-2.2 3" /><path d="M12 17.2h.01" /></svg>
+    case 'chevron':
+      return <svg {...shared}><path d="m6 9 6 6 6-6" /></svg>
+    case 'more':
+      return <svg {...shared} fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.65" /><circle cx="12" cy="12" r="1.65" /><circle cx="19" cy="12" r="1.65" /></svg>
+    case 'fill':
+      return <svg {...shared}><path d="m3 12 7-7 8 8-6 6a2 2 0 0 1-3 0l-6-6v-1Zm0 1h15M7 3l4 4m9 8c-3 3-2 5 0 5s3-2 0-5Z" /></svg>
+    case 'stroke':
+      return <svg {...shared}><path d="m4 16 12-12 4 4L8 20H4v-4Zm10-10 4 4" /></svg>
+    case 'align-left':
+      return <svg {...shared}><path d="M4 6h16M4 10h10M4 14h16M4 18h10" /></svg>
+    case 'align-center':
+      return <svg {...shared}><path d="M4 6h16M7 10h10M4 14h16M7 18h10" /></svg>
+    case 'align-right':
+      return <svg {...shared}><path d="M4 6h16M10 10h10M4 14h16M10 18h10" /></svg>
+    case 'device':
+      return <svg {...shared}><rect x="3" y="4.5" width="18" height="13" rx="2" /><path d="M8 21h8m-4-3.5V21" /></svg>
+    case 'close':
+      return <svg {...shared}><path d="m6 6 12 12M18 6 6 18" /></svg>
+    case 'example':
+      return <svg {...shared}><rect x="3" y="4.5" width="18" height="15" rx="2" /><path d="M11 4.5v15m3-10h4m-4 4h4" /></svg>
   }
 }
