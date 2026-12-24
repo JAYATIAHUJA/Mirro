@@ -1,0 +1,52 @@
+# Mirro browser benchmark
+
+From the repository root, build and serve the production app on the dedicated
+benchmark origin:
+
+```powershell
+npm.cmd run build
+npm.cmd run preview -- --host 127.0.0.1 --port 5184 --strictPort
+```
+
+Use a visible browser tab at `http://127.0.0.1:5184/`. **The runner overwrites
+the IndexedDB board on this origin.** Do not use that origin for real boards.
+With the Factory desktop browser, run these in another PowerShell:
+
+```powershell
+agent-browser --cdp $env:AGENT_BROWSER_CDP open http://127.0.0.1:5184/
+Get-Content -Raw .\bench\board-browser.js |
+  agent-browser --cdp $env:AGENT_BROWSER_CDP eval --stdin --timeout 24000
+```
+
+The default run makes one pass at each of 100, 500, 1,000 and 2,000 objects.
+The same clusters, IDs, styles, positions and bindings are generated every run.
+They contain frames, sticky notes, rectangles, ellipses, text, connectors and
+arrows. Thirty percent of objects are connectors, including free and bound
+endpoints. Repeat the command to obtain multiple samples, without other tabs
+or profiling workloads running. For a longer run, use `window.mirroBenchOptions`
+to set `counts`, `repeats` and `steps`. Run slowly enough to keep the automation
+tool within its evaluation timeout, for example one board size per invocation.
+
+`interactiveMs` measures iframe navigation through board hydration and canvas
+attachment. `hitReadyMs` also waits a frame and verifies that the canvas can hit
+the note. Load times are for local, warm browsing, not a cold network visit.
+The runner sends one mouse or wheel event per animation frame. Report both
+frame cadence and the worst frame; FPS alone hides stalls. The automated input
+is synthetic, so the results do not include physical input or display latency.
+
+Use separate runs for attribution. `diagnostics: true` counts Konva draw
+requests, scene draws and hit draws, and records IndexedDB `put` measurements.
+`react: true` uses a React DevTools hook to collect commit and performed-work
+counts. Production component names can be minified. For a Chrome trace, run
+`agent-browser profiler start` before invoking the runner and `agent-browser
+profiler stop <path>` afterward, using the same browser endpoint. Do not compare
+instrumented frame times with uninstrumented runs.
+
+```powershell
+npm.cmd run dev -- --host 127.0.0.1 --port 5185 --strictPort
+```
+
+On `http://127.0.0.1:5185/`, set `window.mirroBenchOptions = { micro: true }`
+and evaluate the runner to time connector geometry and single-object movement
+with and without a full history stack. This mode imports the source modules
+and doesn't seed storage.

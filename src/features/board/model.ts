@@ -178,15 +178,17 @@ function frameContentContains(frame: FrameObject, object: BoxObjectBase): boolea
   )
 }
 
+export type EndpointTargets = CanvasObject[] | ReadonlyMap<string, BoxObject>
+
 export function getConnectorEndpointPoint(
   endpoint: ConnectorEndpoint,
-  objects: CanvasObject[],
+  objects: EndpointTargets,
 ): { x: number; y: number } {
   if (endpoint.kind === 'free') return { x: endpoint.x, y: endpoint.y }
 
-  const target = objects.find(
-    (object): object is BoxObject => object.id === endpoint.targetId && isBoxObject(object),
-  )
+  const target = Array.isArray(objects)
+    ? objects.find((object): object is BoxObject => object.id === endpoint.targetId && isBoxObject(object))
+    : objects.get(endpoint.targetId)
   if (!target) throw new Error(`Connector target ${endpoint.targetId} does not exist.`)
 
   if (target.type !== 'ellipse') {

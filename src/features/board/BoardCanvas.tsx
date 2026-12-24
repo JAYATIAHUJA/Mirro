@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import {
   Arrow,
   Circle,
@@ -16,14 +16,13 @@ import type { Group as KonvaGroup } from 'konva/lib/Group'
 import type { Stage as KonvaStage } from 'konva/lib/Stage'
 import type { Transformer as KonvaTransformer } from 'konva/lib/shapes/Transformer'
 import {
-  getConnectorPoints,
   getEndpointPoint,
   getMarqueeSelection,
-  getObjectBounds,
   findPerimeterAnchor,
   type Bounds,
   type WorldPoint,
 } from './geometry'
+import { buildCanvasScene, getCanvasView, getPreviewConnectorGeometry, isBoxInView, isConnectorInView, type ConnectorGeometry, type DragPreview } from './canvasScene'
 import { screenToWorld, zoomAtPoint, type Viewport } from './coordinates'
 import {
   FRAME_HEADER_HEIGHT,
@@ -74,16 +73,21 @@ interface MarqueeGesture {
   additive?: boolean
 }
 
-interface DragPreview {
-  ids: string[]
-  dx: number
-  dy: number
-}
-
 interface ConnectorPreview {
   id: string
   endpointName: 'start' | 'end'
   point: WorldPoint
+}
+
+interface CanvasInteractions {
+  beginObjectDrag: (object: CanvasObject, event: KonvaEventObject<MouseEvent>, position: WorldPoint) => void
+  beginConnectorFromObject: (event: KonvaEventObject<MouseEvent>) => void
+  finishDrag: () => void
+  moveDrag: (id: string, x: number, y: number) => void
+  editText: (id: string) => void
+  moveConnectorBody: (id: string, dx: number, dy: number) => void
+  moveEndpoint: (id: string, name: 'start' | 'end', point: WorldPoint) => void
+  endEndpoint: (id: string, name: 'start' | 'end', point: WorldPoint) => void
 }
 
 interface ResizePreview {
@@ -112,7 +116,7 @@ export function BoardCanvas({
   const canvasRef = useRef<HTMLDivElement>(null)
   const transformerRef = useRef<KonvaTransformer>(null)
   const groupRefs = useRef(new Map<string, KonvaGroup>())
-  const dragOrigin = useRef<{ id: string; ids: string[]; x: number; y: number } | null>(null)
+  const dragOrigin = useRef<{ id: string; ids: string[]; idSet: ReadonlySet<string>; x: number; y: number } | null>(null)
   const marqueeGesture = useRef<MarqueeGesture | null>(null)
   const connectorGesture = useRef<MarqueeGesture | null>(null)
   const pendingTextEdit = useRef<string | null>(null)
@@ -121,9 +125,12 @@ export function BoardCanvas({
   const [editingObjectId, setEditingObjectId] = useState<string | null>(null)
   const [marquee, setMarquee] = useState<Bounds | null>(null)
   const [connectorDraft, setConnectorDraft] = useState<MarqueeGesture | null>(null)
+  const latestDragPreview = useRef<DragPreview | null>(null)
   const [dragPreview, setDragPreview] = useState<DragPreview | null>(null)
   const [connectorPreview, setConnectorPreview] = useState<ConnectorPreview | null>(null)
   const [resizePreview, setResizePreview] = useState<ResizePreview | null>(null)
+  const scene = useMemo(() => buildCanvasScene(board.objects), [board.objects])
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds])
   const editingObject = board.objects.find((object) => object.id === editingObjectId)
   const busy = Boolean(editingObject || marquee || dragPreview || connectorPreview || resizePreview)
   useLayoutEffect(() => onBusyChange(busy), [busy, onBusyChange])
@@ -158,6 +165,7 @@ export function BoardCanvas({
     transformerRef.current?.stopTransform()
     setMarquee(null)
     setConnectorDraft(null)
+    latestDragPreview.current = null
     setDragPreview(null)
     setConnectorPreview(null)
     setResizePreview(null)
@@ -188,10 +196,10 @@ export function BoardCanvas({
 
   const endpointAt = (point: WorldPoint): ConnectorEndpoint => {
     let nearest: { object: BoxObject; anchor: { u: number; v: number }; distance: number } | null = null
-    for (const object of board.objects) {
-      if (!isBoxObject(object) || object.type === 'frame' || object.type === 'text') continue
+    for (const object of scene.targets.values()) {
+      if (object.type === 'frame' || object.type === 'text') continue
       const anchor = findPerimeterAnchor(object, point)
-      const candidate = getEndpointPoint({ kind: 'bound', targetId: object.id, anchor }, board.objects)
+      const candidate = getEndpointPoint({ kind: 'bound', targetId: object.id, anchor }, scene.targets)
       const distance = Math.hypot(candidate.x - point.x, candidate.y - point.y)
       if (distance <= CONNECTOR_BIND_DISTANCE / viewport.scale && (!nearest || distance < nearest.distance)) {
         nearest = { object, anchor, distance }
@@ -228,7 +236,7 @@ export function BoardCanvas({
       return
     }
     const ids = getMovementIds(board, nextIds)
-    dragOrigin.current = { id: object.id, ids, x: position.x, y: position.y }
+    dragOrigin.current = { id: object.id, ids, idSet: new Set(ids), x: position.x, y: position.y }
   }
 
   const handleWheel = (event: KonvaEventObject<WheelEvent>) => {
@@ -272,6 +280,7 @@ export function BoardCanvas({
   }
 
   const updateCanvasGesture = (stage: KonvaStage) => {
+    if (!marqueeGesture.current && !connectorGesture.current) return
     const point = worldPointer(stage)
     if (!point) return
     if (marqueeGesture.current) {
@@ -327,13 +336,22 @@ export function BoardCanvas({
     }
   }
 
+  const moveDrag = (id: string, x: number, y: number) => {
+    const origin = dragOrigin.current
+    if (origin?.id !== id) return
+    const preview = { id, ids: origin.idSet, dx: x - origin.x, dy: y - origin.y }
+    latestDragPreview.current = preview
+    setDragPreview(preview)
+  }
+
   const finishDrag = () => {
     const origin = dragOrigin.current
-    const preview = dragPreview
+    const preview = latestDragPreview.current
     if (origin && preview && (preview.dx !== 0 || preview.dy !== 0)) {
       onMoveObjects(origin.ids, preview.dx, preview.dy)
     }
     dragOrigin.current = null
+    latestDragPreview.current = null
     setDragPreview(null)
   }
 
@@ -350,79 +368,75 @@ export function BoardCanvas({
     setResizePreview(null)
   }
 
-  const changeConnectorEndpoint = (
-    connector: ConnectorObject,
-    endpointName: 'start' | 'end',
-    point: WorldPoint,
-  ) => {
-    onConnectorEndpointChange(connector.id, endpointName, endpointAt(point))
-    setConnectorPreview(null)
-  }
-
-  const boxObjects = board.objects.filter((object): object is BoxObject => isBoxObject(object))
-  const displayObjects = board.objects.map((object) => {
-    if (!isBoxObject(object)) return object
-    if (resizePreview?.id === object.id) return { ...object, ...resizePreview.bounds }
-    if (dragPreview?.ids.includes(object.id)) {
-      return { ...object, x: object.x + dragPreview.dx, y: object.y + dragPreview.dy }
-    }
-    return object
-  })
-  const renderBox = (object: BoxObject) => (
-    <CanvasBox
-      activeTool={activeTool}
-      editing={editingObjectId !== null}
-      key={object.id}
-      object={object}
-      onDoubleClick={() => {
-        onSelect([object.id])
-        setEditingObjectId(object.id)
-      }}
-      onDragEnd={finishDrag}
-      onDragMove={(id, x, y) => {
-        const origin = dragOrigin.current
-        if (origin?.id === id) setDragPreview({ ids: origin.ids, dx: x - origin.x, dy: y - origin.y })
-      }}
-      onMouseDown={(event, point) => beginObjectDrag(object, event, point)}
-      onConnectorStart={beginConnectorFromObject}
-      selected={selectedIds.includes(object.id)}
-      setRef={setGroupRef}
-      viewportScale={viewport.scale}
-      preview={dragPreview}
-    />
-  )
-  const renderConnector = (connector: ConnectorObject) => (
-    <CanvasConnector
-      activeTool={activeTool}
-      connector={connector}
-      editing={editingObjectId !== null}
-      key={connector.id}
-      objects={displayObjects}
-      onDragEnd={finishDrag}
-      onDragMove={(id, x, y) => {
-        const origin = dragOrigin.current
-        if (origin?.id === id) setDragPreview({ ids: origin.ids, dx: x - origin.x, dy: y - origin.y })
-      }}
-      onBodyMove={(id, dx, dy) => {
+  const interactionsRef = useRef<CanvasInteractions | null>(null)
+  useLayoutEffect(() => {
+    interactionsRef.current = {
+      beginObjectDrag,
+      beginConnectorFromObject,
+      finishDrag,
+      moveDrag,
+      editText(id) {
+        onSelect([id])
+        setEditingObjectId(id)
+      },
+      moveConnectorBody(id, dx, dy) {
         dragOrigin.current = null
+        latestDragPreview.current = null
         setDragPreview(null)
         onMoveObjects([id], dx, dy)
-      }}
-      onEndpointDragMove={(endpointName, point) =>
-        setConnectorPreview({ id: connector.id, endpointName, point })
-      }
-      onEndpointDragEnd={(endpointName, point) =>
-        changeConnectorEndpoint(connector, endpointName, point)
-      }
-      onMouseDown={(event, point) => beginObjectDrag(connector, event, point)}
-      preview={dragPreview}
-      previewEndpoint={connectorPreview?.id === connector.id ? connectorPreview : null}
-      selected={selectedIds.includes(connector.id)}
-      showHandles={selectedIds.length === 1 && selectedIds[0] === connector.id}
-      viewportScale={viewport.scale}
-    />
-  )
+      },
+      moveEndpoint(id, endpointName, point) {
+        setConnectorPreview({ id, endpointName, point })
+      },
+      endEndpoint(id, endpointName, point) {
+        onConnectorEndpointChange(id, endpointName, endpointAt(point))
+        setConnectorPreview(null)
+      },
+    }
+  })
 
+  const view = getCanvasView(viewport, dimensions.width, dimensions.height)
+  const keepMounted = (id: string) =>
+    id === editingObjectId || id === resizePreview?.id || id === dragPreview?.id
+    || id === connectorPreview?.id || (activeTool === 'select' && id === selectedObject?.id)
+  const editing = editingObjectId !== null
+  const renderBox = (object: BoxObject) => {
+    if (!keepMounted(object.id) && !isBoxInView(object, view, dragPreview)) return null
+    const moving = dragPreview?.ids.has(object.id) ? dragPreview : null
+    return (
+      <CanvasBox
+        activeTool={activeTool}
+        editing={editing}
+        interactions={interactionsRef}
+        key={object.id}
+        object={object}
+        offsetX={moving?.dx ?? 0}
+        offsetY={moving?.dy ?? 0}
+        selected={selectedSet.has(object.id)}
+        setRef={setGroupRef}
+        viewportScale={viewport.scale}
+      />
+    )
+  }
+  const renderConnector = (connector: ConnectorObject) => {
+    const base = scene.lines.get(connector.id)!
+    const geometry = getPreviewConnectorGeometry(connector, base, scene.targets, dragPreview, resizePreview)
+    if (!keepMounted(connector.id) && !isConnectorInView(geometry, view, connector.strokeWidth)) return null
+    return (
+      <CanvasConnector
+        activeTool={activeTool}
+        connector={connector}
+        editing={editing}
+        geometry={geometry}
+        interactions={interactionsRef}
+        key={connector.id}
+        previewEndpoint={connectorPreview?.id === connector.id ? connectorPreview : null}
+        selected={selectedSet.has(connector.id)}
+        showHandles={selectedObject?.id === connector.id}
+        viewportScale={viewport.scale}
+      />
+    )
+  }
   return (
     <div
       aria-label="Mirro whiteboard canvas"
@@ -482,10 +496,8 @@ export function BoardCanvas({
           y={viewport.y}
         >
           <Layer>
-            {boxObjects.filter((object) => object.type === 'frame').map(renderBox)}
-            {board.objects
-              .filter((object) => object.type !== 'frame')
-              .map((object) => object.type === 'connector' ? renderConnector(object) : renderBox(object))}
+            {scene.frames.map(renderBox)}
+            {scene.content.map((object) => object.type === 'connector' ? renderConnector(object) : renderBox(object))}
 
             {marquee && (
               <Rect
@@ -588,32 +600,17 @@ interface CanvasBoxProps {
   selected: boolean
   editing: boolean
   viewportScale: number
-  preview: DragPreview | null
+  offsetX: number
+  offsetY: number
   setRef: (id: string, node: KonvaGroup | null) => void
-  onMouseDown: (event: KonvaEventObject<MouseEvent>, point: WorldPoint) => void
-  onConnectorStart: (event: KonvaEventObject<MouseEvent>) => void
-  onDoubleClick: () => void
-  onDragMove: (id: string, x: number, y: number) => void
-  onDragEnd: () => void
+  interactions: RefObject<CanvasInteractions | null>
 }
 
-function CanvasBox({
-  object,
-  activeTool,
-  selected,
-  editing,
-  viewportScale,
-  preview,
-  setRef,
-  onMouseDown,
-  onConnectorStart,
-  onDoubleClick,
-  onDragMove,
-  onDragEnd,
+const CanvasBox = memo(function CanvasBox({
+  object, activeTool, selected, editing, viewportScale, offsetX, offsetY, setRef, interactions,
 }: CanvasBoxProps) {
   const [hovered, setHovered] = useState(false)
-  const offsetX = preview?.ids.includes(object.id) ? preview.dx : 0
-  const offsetY = preview?.ids.includes(object.id) ? preview.dy : 0
+  const objectRef = useCallback((node: KonvaGroup | null) => setRef(object.id, node), [object.id, setRef])
   const draggable = activeTool === 'select' && !editing
   const emphasized = selected || (hovered && activeTool === 'select' && !editing)
   const visualText = object.text || (object.type === 'sticky' ? NOTE_HINT : '')
@@ -625,24 +622,24 @@ function CanvasBox({
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       onDblClick={() => {
-        onDoubleClick()
+        interactions.current?.editText(object.id)
       }}
       onDragEnd={(event) => {
-        if (event.target === event.currentTarget) onDragEnd()
+        if (event.target === event.currentTarget) interactions.current?.finishDrag()
       }}
       onDragMove={(event) => {
         if (event.target === event.currentTarget) {
-          onDragMove(object.id, event.target.x(), event.target.y())
+          interactions.current?.moveDrag(object.id, event.target.x(), event.target.y())
         }
       }}
       onMouseUp={(event) => {
-        if (event.target === event.currentTarget) onDragEnd()
+        if (event.target === event.currentTarget) interactions.current?.finishDrag()
       }}
       onMouseDown={(event) => {
-        if (activeTool === 'select') onMouseDown(event, { x: object.x, y: object.y })
-        else onConnectorStart(event)
+        if (activeTool === 'select') interactions.current?.beginObjectDrag(object, event, object)
+        else interactions.current?.beginConnectorFromObject(event)
       }}
-      ref={(node) => setRef(object.id, node)}
+      ref={objectRef}
       x={object.x + offsetX}
       y={object.y + offsetY}
     >
@@ -759,54 +756,27 @@ function CanvasBox({
       )}
     </Group>
   )
-}
+})
 
 interface CanvasConnectorProps {
   connector: ConnectorObject
-  objects: CanvasObject[]
+  geometry: ConnectorGeometry
   activeTool: Tool
   selected: boolean
   showHandles: boolean
   editing: boolean
   viewportScale: number
-  preview: DragPreview | null
   previewEndpoint: ConnectorPreview | null
-  onMouseDown: (event: KonvaEventObject<MouseEvent>, point: WorldPoint) => void
-  onDragMove: (id: string, x: number, y: number) => void
-  onDragEnd: () => void
-  onBodyMove: (id: string, dx: number, dy: number) => void
-  onEndpointDragMove: (endpointName: 'start' | 'end', point: WorldPoint) => void
-  onEndpointDragEnd: (endpointName: 'start' | 'end', point: WorldPoint) => void
+  interactions: RefObject<CanvasInteractions | null>
 }
 
-function CanvasConnector({
-  connector,
-  objects,
-  activeTool,
-  selected,
-  showHandles,
-  editing,
-  viewportScale,
-  preview,
-  previewEndpoint,
-  onMouseDown,
-  onDragMove,
-  onDragEnd,
-  onBodyMove,
-  onEndpointDragMove,
-  onEndpointDragEnd,
+const CanvasConnector = memo(function CanvasConnector({
+  connector, geometry, activeTool, selected, showHandles, editing, viewportScale, previewEndpoint, interactions,
 }: CanvasConnectorProps) {
   const [hovered, setHovered] = useState(false)
-  const [start, end] = getConnectorPoints(connector, objects)
-  const startPoint = previewEndpoint?.endpointName === 'start'
-    ? previewEndpoint.point
-    : start
-  const endPoint = previewEndpoint?.endpointName === 'end'
-    ? previewEndpoint.point
-    : end
-  const offsetX = preview?.ids.includes(connector.id) ? preview.dx : 0
-  const offsetY = preview?.ids.includes(connector.id) ? preview.dy : 0
-  const connectorBounds = getObjectBounds(connector, objects)
+  const { start, end, bounds: connectorBounds } = geometry
+  const startPoint = previewEndpoint?.endpointName === 'start' ? previewEndpoint.point : start
+  const endPoint = previewEndpoint?.endpointName === 'end' ? previewEndpoint.point : end
   const emphasized = selected || (hovered && activeTool === 'select' && !editing)
   const points = [
     startPoint.x - connectorBounds.x,
@@ -820,7 +790,7 @@ function CanvasConnector({
     const dx = event.target.x()
     const dy = event.target.y()
     event.target.position({ x: 0, y: 0 })
-    if (dx !== 0 || dy !== 0) onBodyMove(connector.id, dx, dy)
+    if (dx !== 0 || dy !== 0) interactions.current?.moveConnectorBody(connector.id, dx, dy)
   }
 
   return (
@@ -829,21 +799,21 @@ function CanvasConnector({
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       onDragEnd={(event) => {
-        if (event.target === event.currentTarget) onDragEnd()
+        if (event.target === event.currentTarget) interactions.current?.finishDrag()
       }}
       onDragMove={(event) => {
         if (event.target === event.currentTarget) {
-          onDragMove(connector.id, event.target.x(), event.target.y())
+          interactions.current?.moveDrag(connector.id, event.target.x(), event.target.y())
         }
       }}
       onMouseUp={(event) => {
-        if (event.target === event.currentTarget) onDragEnd()
+        if (event.target === event.currentTarget) interactions.current?.finishDrag()
       }}
       onMouseDown={(event) => {
-        if (activeTool === 'select') onMouseDown(event, connectorBounds)
+        if (activeTool === 'select') interactions.current?.beginObjectDrag(connector, event, connectorBounds)
       }}
-      x={connectorBounds.x + offsetX}
-      y={connectorBounds.y + offsetY}
+      x={connectorBounds.x}
+      y={connectorBounds.y}
     >
       {connector.arrowHead === 'end' ? (
         <Arrow
@@ -874,13 +844,13 @@ function CanvasConnector({
             fill={HANDLE_FILL}
             onMouseDown={(event) => { event.cancelBubble = true }}
             onDragEnd={(event) =>
-              onEndpointDragEnd('start', {
+              interactions.current?.endEndpoint(connector.id, 'start', {
                 x: connectorBounds.x + event.target.x(),
                 y: connectorBounds.y + event.target.y(),
               })
             }
             onDragMove={(event) =>
-              onEndpointDragMove('start', {
+              interactions.current?.moveEndpoint(connector.id, 'start', {
                 x: connectorBounds.x + event.target.x(),
                 y: connectorBounds.y + event.target.y(),
               })
@@ -896,13 +866,13 @@ function CanvasConnector({
             fill={HANDLE_FILL}
             onMouseDown={(event) => { event.cancelBubble = true }}
             onDragEnd={(event) =>
-              onEndpointDragEnd('end', {
+              interactions.current?.endEndpoint(connector.id, 'end', {
                 x: connectorBounds.x + event.target.x(),
                 y: connectorBounds.y + event.target.y(),
               })
             }
             onDragMove={(event) =>
-              onEndpointDragMove('end', {
+              interactions.current?.moveEndpoint(connector.id, 'end', {
                 x: connectorBounds.x + event.target.x(),
                 y: connectorBounds.y + event.target.y(),
               })
@@ -917,7 +887,7 @@ function CanvasConnector({
       )}
     </Group>
   )
-}
+})
 
 function normalizedBounds(start: WorldPoint, end: WorldPoint): Bounds {
   return {

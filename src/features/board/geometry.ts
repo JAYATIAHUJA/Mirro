@@ -4,6 +4,7 @@ import {
   type BoxObject,
   type CanvasObject,
   type ConnectorObject,
+  type EndpointTargets,
 } from './model'
 
 export interface Bounds {
@@ -22,7 +23,7 @@ export const getEndpointPoint = getConnectorEndpointPoint
 
 export function getConnectorPoints(
   connector: ConnectorObject,
-  objects: CanvasObject[],
+  objects: EndpointTargets,
 ): [WorldPoint, WorldPoint] {
   return [
     getEndpointPoint(connector.start, objects),
@@ -43,7 +44,10 @@ export function getObjectBounds(object: CanvasObject, objects: CanvasObject[]): 
     return { x: object.x, y: object.y, w: object.w, h: object.h }
   }
 
-  const [start, end] = getConnectorPoints(object, objects)
+  return getConnectorBounds(...getConnectorPoints(object, objects))
+}
+
+export function getConnectorBounds(start: WorldPoint, end: WorldPoint): Bounds {
   const x = Math.min(start.x, end.x)
   const y = Math.min(start.y, end.y)
   return {
