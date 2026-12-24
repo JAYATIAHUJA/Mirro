@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { IconButton, Separator } from './components/EditorControls'
 import { Icon } from './components/Icon'
 import { BoardCanvas } from './features/board/BoardCanvas'
 import { BoardToolbar, type Tool } from './features/board/BoardToolbar'
 import {
-  createInitialBoard,
   getMovementIds,
   type BoardAction,
   type BoardState,
@@ -20,32 +20,28 @@ import {
 } from './features/board/geometry'
 import { boardHistoryReducer, createBoardHistory } from './features/board/boardHistory'
 import { cloneClipboard, createClipboard, type BoardClipboard } from './features/board/boardOperations'
-import { clearSavedBoard, loadBoard, saveBoard } from './features/board/boardStorage'
+import { useBoardSave } from './features/workspace/useBoardSave'
+import type { BoardDocument } from './features/workspace/workspaceStorage'
 import { fitBounds, screenToWorld, type Viewport } from './features/board/coordinates'
 import { SelectionToolbar } from './features/board/SelectionToolbar'
 import { ZoomControls } from './features/board/ZoomControls'
 import { createSampleBoard } from './features/board/sampleBoard'
 
-export default function App() {
+export default function App({ document }: { document: BoardDocument }) {
   const [history, dispatch] = useReducer(
     boardHistoryReducer,
-    createInitialBoard(),
+    document.board,
     createBoardHistory,
   )
   const board = history.present
+  const { blocker, error: storageError, flush, status: saveStatus } = useBoardSave(document, board)
   const [activeTool, setActiveTool] = useState<Tool>('select')
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [viewport, setViewport] = useState<Viewport>({ x: 0, y: 0, scale: 1 })
-  const [needsRecovery, setNeedsRecovery] = useState(false)
-  const [storageError, setStorageError] = useState<string | null>(null)
-  const [saveStatus, setSaveStatus] = useState<'loading' | 'local' | 'saving' | 'saved' | 'error'>('loading')
-  const [isLoaded, setIsLoaded] = useState(false)
-  const [isDirty, setIsDirty] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [canvasBusy, setCanvasBusy] = useState(false)
   const helpButtonRef = useRef<HTMLButtonElement>(null)
   const clipboardRef = useRef<BoardClipboard | null>(null)
-  const saveRevision = useRef(0)
   const spacePanTool = useRef<Tool | null>(null)
   const cancelCanvasGesture = useRef<() => void>(() => {})
   const activeToolRef = useRef(activeTool)
@@ -54,7 +50,6 @@ export default function App() {
   }, [])
   const shortcutsRef = useRef<{
     board: BoardState
-    isLoaded: boolean
     undo: () => void
     redo: () => void
     copy: () => void
@@ -71,47 +66,9 @@ export default function App() {
     ? combinedBounds(selectedObject ? [selectedObject] : board.objects.filter((object) => selectedIds.includes(object.id)), board.objects)
     : null
 
-  useEffect(() => {
-    let active = true
-    loadBoard().then((result) => {
-      if (!active) return
-      dispatch({ type: 'history/loaded', board: result.board })
-      setNeedsRecovery(result.error !== null)
-      setStorageError(result.error ?? result.storageError)
-      setSaveStatus(result.error || result.storageError ? 'error' : result.hasStoredBoard ? 'saved' : 'local')
-      setIsLoaded(true)
-    }).catch((error: unknown) => {
-      if (!active) return
-      setStorageError(`Saved board could not be loaded: ${error instanceof Error ? error.message : 'Unknown browser storage error.'}`)
-      setSaveStatus('error')
-      setIsLoaded(true)
-    })
-    return () => { active = false }
-  }, [])
-
-  useEffect(() => {
-    if (!isLoaded || !isDirty || needsRecovery) return
-    const revision = ++saveRevision.current
-    const timeout = window.setTimeout(() => {
-      saveBoard(board).then(() => {
-        if (revision !== saveRevision.current) return
-        setStorageError(null)
-        setSaveStatus('saved')
-        setIsDirty(false)
-      }).catch((error: unknown) => {
-        if (revision !== saveRevision.current) return
-        setStorageError(error instanceof Error ? error.message : 'Changes are not saved on this device.')
-        setSaveStatus('error')
-      })
-    }, 250)
-    return () => window.clearTimeout(timeout)
-  }, [board, isDirty, isLoaded, needsRecovery])
-
   const updateBoards = (actions: BoardAction[], group?: string) => {
     if (actions.length === 0) return
     dispatch({ type: 'board/edited', actions, group })
-    setIsDirty(true)
-    setSaveStatus('saving')
   }
 
   const updateBoard = (action: BoardAction, group?: string) => updateBoards([action], group)
@@ -260,8 +217,6 @@ export default function App() {
     setSelectedIds([])
     const bounds = combinedBounds(example.objects, example.objects)
     if (bounds) setViewport(fitBounds(bounds, window.innerWidth, window.innerHeight))
-    setIsDirty(true)
-    setSaveStatus('saving')
   }
 
   const addFirstNote = () => {
@@ -271,40 +226,6 @@ export default function App() {
     )
     const id = createObject('sticky', point)
     setSelectedIds([id])
-  }
-
-  const retrySave = async () => {
-    const revision = ++saveRevision.current
-    setSaveStatus('saving')
-    try {
-      await saveBoard(board)
-      if (revision !== saveRevision.current) return
-      setStorageError(null)
-      setSaveStatus('saved')
-      setIsDirty(false)
-    } catch (error) {
-      if (revision !== saveRevision.current) return
-      setStorageError(error instanceof Error ? error.message : 'Changes are not saved on this device.')
-      setSaveStatus('error')
-    }
-  }
-
-  const replaceUnreadableBoard = async () => {
-    try {
-      await clearSavedBoard()
-    } catch (error) {
-      setStorageError(error instanceof Error ? error.message : 'Saved board data could not be replaced.')
-      return
-    }
-
-    const freshBoard = createInitialBoard()
-    dispatch({ type: 'history/loaded', board: freshBoard })
-    setSelectedIds([])
-    setViewport({ x: 0, y: 0, scale: 1 })
-    setNeedsRecovery(false)
-    setStorageError(null)
-    setIsDirty(true)
-    setSaveStatus('saving')
   }
 
   const applyStyle = (style: ObjectStylePatch) => {
@@ -320,8 +241,6 @@ export default function App() {
       type: 'board/edited',
       actions: [{ type: 'objects/deleted', ids: selectedIds }],
     })
-    setIsDirty(true)
-    setSaveStatus('saving')
     setSelectedIds([])
   }, [selectedIds])
 
@@ -338,8 +257,6 @@ export default function App() {
       type: 'board/edited',
       actions: [{ type: 'objects/deleted', ids: clipboard.objects.map((object) => object.id) }],
     })
-    setIsDirty(true)
-    setSaveStatus('saving')
     setSelectedIds([])
   }, [board, selectedIds])
 
@@ -351,8 +268,6 @@ export default function App() {
     if (pasted.length === 0) return
     clipboardRef.current = { ...clipboard, pasteCount: clipboard.pasteCount + 1 }
     dispatch({ type: 'board/edited', actions: [{ type: 'objects/added', objects: pasted }] })
-    setIsDirty(true)
-    setSaveStatus('saving')
     setSelectedIds(pasted.map((object) => object.id))
   }, [board])
 
@@ -361,8 +276,6 @@ export default function App() {
     if (!clipboard) return
     const copies = cloneClipboard(board, clipboard, 24)
     dispatch({ type: 'board/edited', actions: [{ type: 'objects/added', objects: copies }] })
-    setIsDirty(true)
-    setSaveStatus('saving')
     setSelectedIds(copies.map((object) => object.id))
   }, [board, selectedIds])
 
@@ -388,8 +301,6 @@ export default function App() {
     if (!previous) return
     const remaining = new Set(previous.objects.map((object) => object.id))
     setSelectedIds((ids) => ids.filter((id) => remaining.has(id)))
-    setIsDirty(true)
-    setSaveStatus('saving')
     dispatch({ type: 'history/undo' })
   }, [history])
   const redo = useCallback(() => {
@@ -397,8 +308,6 @@ export default function App() {
     if (!next) return
     const available = new Set(next.objects.map((object) => object.id))
     setSelectedIds((ids) => ids.filter((id) => available.has(id)))
-    setIsDirty(true)
-    setSaveStatus('saving')
     dispatch({ type: 'history/redo' })
   }, [history])
 
@@ -406,7 +315,6 @@ export default function App() {
     activeToolRef.current = activeTool
     shortcutsRef.current = {
       board,
-      isLoaded,
       undo,
       redo,
       copy: copySelection,
@@ -415,7 +323,7 @@ export default function App() {
       duplicate: duplicateSelection,
       delete: deleteSelection,
     }
-  }, [activeTool, board, isLoaded, undo, redo, copySelection, cutSelection, pasteSelection, duplicateSelection, deleteSelection])
+  }, [activeTool, board, undo, redo, copySelection, cutSelection, pasteSelection, duplicateSelection, deleteSelection])
 
   useEffect(() => {
     const isEditable = (target: EventTarget | null) =>
@@ -429,7 +337,7 @@ export default function App() {
 
     const handleKeyDown = (event: KeyboardEvent) => {
       const current = shortcutsRef.current
-      if (!current?.isLoaded || isEditable(event.target)) return
+      if (!current || isEditable(event.target)) return
       if (event.key === ' ' && !(event.target instanceof HTMLButtonElement)) {
         event.preventDefault()
         if (spacePanTool.current === null) {
@@ -508,18 +416,14 @@ export default function App() {
     updateBoard({ type: 'board/titleChanged', title }, 'board-title')
   }
   const saveMessage =
-    saveStatus === 'loading' ? 'Loading board'
-      : saveStatus === 'saving' ? 'Saving'
-        : saveStatus === 'saved' ? 'Saved on this device'
-          : saveStatus === 'error' ? 'Not saved locally'
-            : 'Local board'
+    saveStatus === 'saving' ? 'Saving' : saveStatus === 'error' ? 'Not saved locally' : 'Saved on this device'
 
   return (
     <main className="relative h-dvh w-screen overflow-hidden bg-canvas text-ink">
       <BoardCanvas
         activeTool={activeTool}
         board={board}
-        interactive={isLoaded}
+        interactive
         onBusyChange={setCanvasBusy}
         onConnectorEndpointChange={(id, endpointName, endpoint) =>
           updateBoard({ type: 'connector/endpointChanged', id, endpointName, endpoint })
@@ -539,7 +443,8 @@ export default function App() {
 
       <header className="editor-header">
         <div className="editor-board-identity">
-          <img alt="Mirro" className="editor-mark" height={26} src="/favicon.svg" width={26} />
+          <Link aria-label="Back to workspace" className="editor-control editor-workspace-link" title="Back to workspace" to="/"><Icon name="back" /></Link>
+          <img alt="Mirro" className="editor-mark editor-board-mark" height={26} src="/favicon.svg" width={26} />
           <Separator />
           <label className="sr-only" htmlFor="board-title">Board title</label>
           <input
@@ -556,7 +461,6 @@ export default function App() {
           />
         </div>
         <div className="editor-header-actions">
-          <a className="editor-secondary px-2 py-1 text-xs" href="/shared">Shared boards</a>
           <div className="editor-save" data-status={saveStatus} role="status" aria-live="polite" title={saveMessage}>
             <Icon name={saveStatus === 'error' ? 'warning' : saveStatus === 'saved' ? 'check' : 'device'} />
             <span>{saveMessage}</span>
@@ -573,7 +477,7 @@ export default function App() {
         setShortcutsOpen(false)
         helpButtonRef.current?.focus()
       }} />}
-      {saveStatus === 'error' && !needsRecovery && (
+      {saveStatus === 'error' && (
         <div
           className="absolute right-4 top-16 z-30 flex max-w-[min(26rem,calc(100vw-2rem))] items-start gap-3 rounded-xl border border-rose-200 bg-white px-3 py-2.5 text-xs text-rose-900 shadow-toolbar"
           role="alert"
@@ -584,7 +488,7 @@ export default function App() {
           </div>
           <button
             className="shrink-0 rounded-lg bg-rose-50 px-2.5 py-1.5 font-semibold text-rose-900 hover:bg-rose-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-700"
-            onClick={retrySave}
+            onClick={() => { void flush() }}
             type="button"
           >
             Retry
@@ -592,7 +496,7 @@ export default function App() {
         </div>
       )}
 
-      {isLoaded && !needsRecovery && board.objects.length === 0 && (
+      {board.objects.length === 0 && (
         <section aria-label="Getting started" className="editor-empty">
           <svg aria-hidden="true" className="editor-empty-art" fill="none" viewBox="0 0 104 72">
             <path d="M13 25v-8h8m62 0h8v8m0 22v8h-8m-62 0h-8v-8" stroke="currentColor" strokeWidth="1.5" />
@@ -637,30 +541,15 @@ export default function App() {
         viewport={viewport}
       />
 
-      {needsRecovery && (
-        <div
-          aria-live="assertive"
-          className="absolute inset-0 z-30 flex items-start justify-center bg-ink/10 px-4 pt-20 backdrop-blur-[1px]"
-        >
-          <div
-            className="flex max-w-[min(34rem,calc(100vw-2rem))] items-center gap-3 rounded-xl border border-amber-300 bg-white px-4 py-3 text-sm shadow-toolbar"
-            role="alert"
-          >
-            <Icon className="h-4 w-4 shrink-0 text-amber-700" name="warning" />
-            <div className="min-w-0">
-              <p className="font-semibold text-ink">Saved board could not be loaded</p>
-              <p className="mt-0.5 truncate text-xs text-muted" title={storageError ?? undefined}>
-                {storageError}
-              </p>
-            </div>
-            <button
-              className="shrink-0 rounded-lg bg-amber-100 px-3 py-2 text-xs font-semibold text-amber-900 transition-colors hover:bg-amber-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-700"
-              onClick={replaceUnreadableBoard}
-              type="button"
-            >
-              Start fresh
-            </button>
-          </div>
+      {blocker.state === 'blocked' && (
+        <div className="editor-leave-notice editor-surface" role="status">
+          {saveStatus === 'error' ? (
+            <>
+              <p>Mirro couldn’t save this board. Retry above, stay here, or leave without saving.</p>
+              <button className="editor-secondary workspace-button" onClick={blocker.reset} type="button">Stay on board</button>
+              <button className="editor-secondary workspace-button" onClick={blocker.proceed} type="button">Leave without saving</button>
+            </>
+          ) : <p>Saving before leaving…</p>}
         </div>
       )}
     </main>

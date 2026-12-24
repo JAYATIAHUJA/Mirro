@@ -1,26 +1,57 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { createBrowserRouter, RouterProvider } from 'react-router-dom'
+import { createBrowserRouter, RouterProvider, useLoaderData } from 'react-router-dom'
 import './index.css'
+import './features/workspace/workspace.css'
+import { Loading, MissingBoard, RouteError } from './features/workspace/WorkspaceRouteStates'
+import WorkspaceDashboard from './features/workspace/WorkspaceDashboard'
+import { initializeWorkspace, listWorkspaceBoards, loadWorkspaceBoard } from './features/workspace/workspaceStorage'
+
 const router = createBrowserRouter([
   {
-    path: '/shared/:boardId?',
-    async lazy() {
-      const { default: SharedBoard } = await import('./features/discussions/SharedBoard')
-      return { Component: SharedBoard }
-    },
-  },
-  {
-    path: '*',
-    async lazy() {
-      const { default: App } = await import('./App')
-      return { Component: App }
-    },
+    errorElement: <RouteError />,
+    children: [
+      {
+        path: '/',
+        async loader() {
+          const migration = await initializeWorkspace()
+          return { migration, boards: await listWorkspaceBoards() }
+        },
+        Component: WorkspaceDashboard,
+        HydrateFallback: Loading,
+      },
+      {
+        path: '/shared/:boardId?',
+        async lazy() {
+          const { default: SharedBoard } = await import('./features/discussions/SharedBoard')
+          return { Component: SharedBoard }
+        },
+        HydrateFallback: Loading,
+      },
+      {
+        path: '/boards/:boardId',
+        async loader({ params }) {
+          await initializeWorkspace()
+          return loadWorkspaceBoard(params.boardId ?? '')
+        },
+        async lazy() {
+          const { default: BoardEditor } = await import('./App')
+          return {
+            Component() {
+              const document = useLoaderData<typeof loadWorkspaceBoard>()
+              return document
+                ? <BoardEditor key={document.id} document={document} />
+                : <MissingBoard />
+            },
+          }
+        },
+        HydrateFallback: Loading,
+      },
+      { path: '*', Component: MissingBoard },
+    ],
   },
 ])
 
 createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <RouterProvider router={router} />
-  </StrictMode>,
+  <StrictMode><RouterProvider router={router} /></StrictMode>,
 )

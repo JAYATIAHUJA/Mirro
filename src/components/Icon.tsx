@@ -33,6 +33,12 @@ export type IconName =
   | 'device'
   | 'close'
   | 'example'
+  | 'back'
+  | 'grid'
+  | 'list'
+  | 'search'
+  | 'clock'
+  | 'edit'
 
 interface IconProps {
   name: IconName
@@ -120,5 +126,17 @@ export function Icon({ name, className = 'h-5 w-5' }: IconProps) {
       return <svg {...shared}><path d="m6 6 12 12M18 6 6 18" /></svg>
     case 'example':
       return <svg {...shared}><rect x="3" y="4.5" width="18" height="15" rx="2" /><path d="M11 4.5v15m3-10h4m-4 4h4" /></svg>
+    case 'back':
+      return <svg {...shared}><path d="m11 5-7 7 7 7M4 12h16" /></svg>
+    case 'grid':
+      return <svg {...shared}><path d="M4 4h6v6H4zm10 0h6v6h-6zM4 14h6v6H4zm10 0h6v6h-6z" /></svg>
+    case 'list':
+      return <svg {...shared}><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" /></svg>
+    case 'search':
+      return <svg {...shared}><circle cx="10.5" cy="10.5" r="5.5" /><path d="m15 15 4 4" /></svg>
+    case 'clock':
+      return <svg {...shared}><circle cx="12" cy="12" r="8" /><path d="M12 8v4l3 2" /></svg>
+    case 'edit':
+      return <svg {...shared}><path d="m4 16 12-12 4 4L8 20H4v-4Zm10-10 4 4" /></svg>
   }
 }

@@ -145,15 +145,15 @@ function anchorIsOnTarget(target: CanvasObject, anchor: { u: number; v: number }
   return anchor.u === 0 || anchor.u === 1 || anchor.v === 0 || anchor.v === 1
 }
 
-function isBoardState(value: unknown): value is BoardState {
+export function isBoardState(value: unknown): value is BoardState {
   if (!isRecord(value) || typeof value.title !== 'string' || !Array.isArray(value.objects)) {
     return false
   }
 
-  const ids = new Set<string>()
+  const byId = new Map<string, CanvasObject>()
   for (const object of value.objects) {
-    if (!isCanvasObject(object) || ids.has(object.id)) return false
-    ids.add(object.id)
+    if (!isCanvasObject(object) || byId.has(object.id)) return false
+    byId.set(object.id, object)
   }
 
   const objects = value.objects as CanvasObject[]
@@ -170,7 +170,7 @@ function isBoardState(value: unknown): value is BoardState {
       (object.frameId === undefined || frames.has(object.frameId)) &&
       [object.start, object.end].every((endpoint) => {
         if (endpoint.kind === 'free') return true
-        const target = objects.find((candidate) => candidate.id === endpoint.targetId)
+        const target = byId.get(endpoint.targetId)
         return target !== undefined && anchorIsOnTarget(target, endpoint.anchor)
       })
     )
@@ -237,7 +237,7 @@ function loadFailure(message: string, hasStoredBoard: boolean): BoardLoadResult 
   }
 }
 
-function loadLocalBoard(): BoardLoadResult | null {
+export function loadLocalBoard(): BoardLoadResult | null {
   let current: string | null
   let legacy: string | null
   try {
