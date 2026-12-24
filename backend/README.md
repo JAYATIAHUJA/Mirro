@@ -1,6 +1,6 @@
 # Mirro backend
 
-This Fastify/TypeScript package serves authentication, workspace and board metadata, and a persistent shared canvas API. The existing frontend and local workspace do not connect to it yet.
+This Fastify/TypeScript package serves authentication, workspace and board metadata, a persistent shared canvas, and board discussions. Use **Shared boards** in the editor to open the server-backed view. Existing local boards remain separate.
 
 ## Run
 
@@ -44,7 +44,7 @@ Migration `002_boards` upgrades an existing auth database in place. Run `npm run
 
 Workspace membership alone grants no access to individual boards. The workspace owner is the implicit, non-transferable owner of its boards. A caller without a valid session gets `401`; a workspace or board not visible to a signed-in caller returns `404`. A visible resource with insufficient permission returns `403`. Database foreign keys prevent cross-workspace grants and delete grants with a removed membership or board.
 
-The shared policy reserves canvas writes to owners and editors. Owners, editors and commenters may write discussions; viewers may only read. The discussion endpoints themselves are not implemented yet.
+The shared policy reserves canvas writes to owners and editors. Owners, editors and commenters may write discussions; viewers may only read.
 
 ## Shared canvas
 
@@ -62,8 +62,33 @@ REST and Hocuspocus share a Yjs document with an `objects` map of object IDs to 
 
 WebSocket connections recheck current membership and session expiry when handling incoming messages and before sending document data. Role changes apply without trusting the original handshake for writes. A revoked client can retain a copy of data it already received. Browser cookie sessions do not expose bearer credentials to JavaScript; outside the gated evaluation route, no browser REST bearer issuance flow is provided in this stage.
 
-Run one backend process for live rooms. The current implementation reconstructs staged state per operation and rechecks outbound authorization in PostgreSQL; it has not been load-tested on large boards. Live multi-process fan-out, invitation links, browser editor integration, discussions, and notification delivery are not included.
+Run one backend process for live rooms. The current implementation reconstructs staged state per operation and rechecks outbound authorization in PostgreSQL; it has not been load-tested on large boards. The shared discussion canvas supports selection, pan, zoom, and adding a note for owners and editors. It does not yet expose the full local editor toolset or migrate local boards. Live multi-process fan-out and invitation links are not included.
+
+## Discussions and notifications
+
+Run migration `004_discussions`. These routes use the browser session cookie and require the configured origin for writes. Threads and replies are relational, not Yjs data. Session and board access are checked in the transaction that reads or writes a thread.
+
+| Route | Behavior |
+| --- | --- |
+| `GET /api/boards/:boardId/threads` | Return `threads` newest first, with each attachment's `object_deleted` status. |
+| `GET /api/boards/:boardId/threads/:threadId` | Return `thread` and a page of `messages`. Messages within the page are oldest first. |
+| `POST /api/boards/:boardId/threads` | Create a thread and its first message with `{ "id", "object_id", "body", "mention_ids"? }`. The object must exist in the current committed canvas. |
+| `POST /api/boards/:boardId/threads/:threadId/replies` | Add a reply to an open thread with `{ "id", "body", "mention_ids"? }`. A resolved thread returns `409`. |
+| `PATCH /api/boards/:boardId/threads/:threadId` | Set `{ "resolved": true }` or `{ "resolved": false }`. Owners and editors can change any thread, commenters only their own. |
+| `GET /api/notifications` | Return `notifications`, newest first, and `unread_count` across all pages. Each entry includes board, thread, message and object IDs for navigation. |
+| `PUT /api/notifications/:boardId/:messageId/read` | Mark the signed-in recipient's notification read. Repeats preserve the original read timestamp. |
+| `GET /api/discussion-events` | Authenticated server-sent events. A `ready` event triggers a fresh read; a `change` event identifies an accessible board whose discussion or inbox state should be refreshed. |
+
+Lists return up to 50 entries and a `next_before` cursor (or `null`). Use it as `?before=...` for the previous page. Supply a fresh UUID for each new message or thread. Creation returns `201 { "id": "..." }`. Retrying the same ID and content returns `200` without a second message or notification. A conflicting reuse returns `409`. Message bodies are plain text, up to 2,000 characters. Pass mention user IDs selected from that board's roster, not typed labels; the server rejects IDs without current board access.
+
+The message, mentions and notifications commit in one transaction. Mentioned members and prior thread participants receive at most one notification per message, excluding its author. Unread state belongs to the recipient and survives a backend restart. Revoked board access hides the corresponding notifications. Deleting an object preserves the thread and its history; restoring the same ID reattaches it. A deleted attachment does not itself resolve the thread. Deleting the board deletes its threads and notifications.
+
+No separate notification service is used. The stream sends invalidations after commit, never message text. It checks current session and board grants before sending a board change. Read-state invalidations target the recipient's own sessions. PostgreSQL and the REST API remain authoritative; no event history is needed to recover on reconnect. Forward this route without buffering and with a timeout greater than the 20-second heartbeat. Keep frontend, REST, event stream and WebSocket routes on the same origin.
+
+In the shared view, select an object to start a discussion, use the roster picker to attach mentions, and open threads from pins or the sidebar. Opening an inbox item navigates to its board and thread, marks it read and centers the attached object when it exists. Deleted attachments retain the thread and inbox history without a pin.
+
+For local development, run the backend with `MIRRO_ORIGIN` set to the exact Vite URL and run `npm run dev` from the repository root. The Vite `/api` proxy defaults to `http://127.0.0.1:3001`; override it with `MIRRO_API_TARGET` if necessary. In production, route `/api` to the backend on the same origin as the frontend and enable WebSocket upgrades on `/api/sync/`.
 
 ## Verify
 
-Run `npm run typecheck` and `npm test`. Tests reuse the durability experiment's temporary PostgreSQL launcher and never touch the existing PostgreSQL service. Set `MIRRO_PG_BIN` to the absolute directory containing `initdb`, `pg_ctl`, and `postgres`. In addition to auth and grant tests, the canvas suite uses independent Hocuspocus clients against the real WebSocket listener to check read-only roles, REST synchronization, compaction, offline merge, failed writes and reload from PostgreSQL.
+Run `npm run typecheck` and `npm test`. Tests reuse the durability experiment's temporary PostgreSQL launcher and never touch the existing PostgreSQL service. Set `MIRRO_PG_BIN` to the absolute directory containing `initdb`, `pg_ctl`, and `postgres`. In addition to auth and grant tests, the canvas suite checks live authorization and recovery. Discussion tests cover role and tenant isolation, concurrent replies, mention validation, unread persistence, rollback on notification failure, deleted-object handling, and pagination.

@@ -21,6 +21,33 @@ export async function canvasRole(db: Pool, boardId: string, token: string | unde
   return access?.role
 }
 
+export async function lockBoardAccess(db: PoolClient, id: string, token: string | undefined, action: BoardAction) {
+  const user = await sessionUser(db, token, true)
+  if (!user) throw new CanvasError(401)
+  const { rows: [board] } = await db.query<{ owner_id: string }>(`
+    SELECT w.owner_id FROM boards b JOIN workspaces w ON w.id = b.workspace_id
+    WHERE b.id = $1 FOR UPDATE OF b
+  `, [id])
+  if (!board) throw new CanvasError(404)
+  const role = board.owner_id === user.id ? 'owner' : (await db.query<{ role: BoardRole }>(`
+    SELECT role FROM board_grants WHERE board_id = $1 AND user_id = $2 FOR SHARE
+  `, [id, user.id])).rows[0]?.role
+  if (!role) throw new CanvasError(404)
+  if (!allows(role, action)) throw new CanvasError(403)
+  return { userId: user.id, role }
+}
+
+export async function restoreCanvas(client: PoolClient, id: string, doc: Y.Doc) {
+  objectsOf(doc)
+  const { rows: [head] } = await client.query<Head>('SELECT snapshot, covered_seq, next_seq FROM board_documents WHERE board_id = $1', [id])
+  if (!head) return
+  if (head.snapshot) Y.applyUpdate(doc, head.snapshot)
+  const { rows } = await client.query<{ body: Buffer }>(
+    'SELECT body FROM board_updates WHERE board_id = $1 AND seq > $2 ORDER BY seq', [id, head.covered_seq],
+  )
+  for (const row of rows) Y.applyUpdate(doc, row.body)
+}
+
 export function createCanvasStore(db: Pool, onFence: (id: string) => void) {
   const queues = new Map<string, Promise<unknown>>()
   const fenced = new Set<string>()
@@ -41,37 +68,11 @@ export function createCanvasStore(db: Pool, onFence: (id: string) => void) {
     onFence(id)
   }
 
-  async function authorized(db: PoolClient, id: string, token: string | undefined, action: BoardAction) {
-    const user = await sessionUser(db, token, true)
-    if (!user) throw new CanvasError(401)
-    const { rows: [board] } = await db.query<{ owner_id: string }>(`
-      SELECT w.owner_id FROM boards b JOIN workspaces w ON w.id = b.workspace_id
-      WHERE b.id = $1 FOR UPDATE OF b
-    `, [id])
-    if (!board) throw new CanvasError(404)
-    const role = board.owner_id === user.id ? 'owner' : (await db.query<{ role: BoardRole }>(`
-      SELECT role FROM board_grants WHERE board_id = $1 AND user_id = $2 FOR SHARE
-    `, [id, user.id])).rows[0]?.role
-    if (!role) throw new CanvasError(404)
-    if (!allows(role, action)) throw new CanvasError(403)
-  }
-
-  async function restore(client: PoolClient, id: string, doc: Y.Doc) {
-    objectsOf(doc)
-    const { rows: [head] } = await client.query<Head>('SELECT snapshot, covered_seq, next_seq FROM board_documents WHERE board_id = $1', [id])
-    if (!head) return
-    if (head.snapshot) Y.applyUpdate(doc, head.snapshot)
-    const { rows } = await client.query<{ body: Buffer }>(
-      'SELECT body FROM board_updates WHERE board_id = $1 AND seq > $2 ORDER BY seq', [id, head.covered_seq],
-    )
-    for (const row of rows) Y.applyUpdate(doc, row.body)
-  }
-
   async function load(id: string, doc: Y.Doc) {
     const client = await db.connect()
     try {
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
-      await restore(client, id, doc)
+      await restoreCanvas(client, id, doc)
       await client.query('COMMIT')
     } catch (error) {
       client.release(true)
@@ -91,8 +92,8 @@ export function createCanvasStore(db: Pool, onFence: (id: string) => void) {
       try {
         await client.query('BEGIN')
         await client.query('SET LOCAL synchronous_commit = on')
-        await authorized(client, id, token, action)
-        await restore(client, id, doc)
+        await lockBoardAccess(client, id, token, action)
+        await restoreCanvas(client, id, doc)
         const updates: Uint8Array[] = []
         doc.on('update', bytes => updates.push(bytes))
         const result = step(doc)
