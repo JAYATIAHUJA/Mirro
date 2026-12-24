@@ -2,6 +2,7 @@ import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { clearSavedBoard, loadBoard, saveBoard } from './boardStorage'
 import { createInitialBoard, type StickyNoteObject } from './model'
+import { createSampleBoard } from './sampleBoard'
 
 const storage = new Map<string, string>()
 let indexedDB: IDBFactory
@@ -36,6 +37,19 @@ describe('board storage', () => {
       storageError: null,
       hasStoredBoard: true,
     })
+  })
+
+  it('restores a full board with every object type from a fresh storage read', async () => {
+    installStorage()
+    let nextId = 0
+    const board = createSampleBoard(() => `stored-${++nextId}`, 'Saved example')
+
+    await saveBoard(board)
+    const restored = await loadBoard()
+
+    expect(restored.board).toEqual(board)
+    expect(restored.error).toBeNull()
+    expect(restored.hasStoredBoard).toBe(true)
   })
 
   it('migrates valid localStorage v2 data only after writing it to IndexedDB', async () => {

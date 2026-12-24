@@ -4,6 +4,7 @@ import {
   getEndpointPoint,
   getMarqueeSelection,
 } from './geometry'
+import { screenToWorld } from './coordinates'
 import type { CanvasObject, EllipseObject, RectangleObject } from './model'
 
 const rectangle: RectangleObject = {
@@ -73,5 +74,32 @@ describe('connector and selection geometry', () => {
     expect(
       getMarqueeSelection(objects, { x: 0, y: 0, w: 10, h: 10 }, 'intersect', 0),
     ).not.toContain(connector.id)
+  })
+
+  it('keeps rectangle marquee selection consistent across zoom levels', () => {
+    for (const scale of [0.5, 2]) {
+      const viewport = { x: 30, y: -10, scale }
+      const topLeft = screenToWorld(
+        { x: viewport.x + 5 * scale, y: viewport.y + 15 * scale },
+        viewport,
+      )
+      const bottomRight = screenToWorld(
+        { x: viewport.x + 115 * scale, y: viewport.y + 85 * scale },
+        viewport,
+      )
+      const found = getMarqueeSelection(
+        [rectangle],
+        {
+          x: topLeft.x,
+          y: topLeft.y,
+          w: bottomRight.x - topLeft.x,
+          h: bottomRight.y - topLeft.y,
+        },
+        'contain',
+        4 / scale,
+      )
+
+      expect(found).toContain(rectangle.id)
+    }
   })
 })

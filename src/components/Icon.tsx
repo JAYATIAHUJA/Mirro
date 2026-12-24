@@ -22,6 +22,7 @@ export type IconName =
   | 'backward'
   | 'fit'
   | 'fitSelection'
+  | 'help'
 
 interface IconProps {
   name: IconName
@@ -87,5 +88,7 @@ export function Icon({ name, className = 'h-5 w-5' }: IconProps) {
       return <svg {...shared}><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /><path d="m4 4 6 6m10-6-6 6M4 20l6-6m10 6-6-6" /></svg>
     case 'fitSelection':
       return <svg {...shared}><rect x="5" y="5" width="14" height="14" rx="2" /><path d="M9 9h6v6H9zM3 9V5a2 2 0 0 1 2-2h4M21 9V5a2 2 0 0 0-2-2h-4M3 15v4a2 2 0 0 0 2 2h4M21 15v4a2 2 0 0 1-2 2h-4" /></svg>
+    case 'help':
+      return <svg {...shared}><circle cx="12" cy="12" r="9" /><path d="M9.6 9a2.5 2.5 0 1 1 4.6 1.3c-.8 1.1-2.2 1.4-2.2 3" /><path d="M12 17.2h.01" /></svg>
   }
 }

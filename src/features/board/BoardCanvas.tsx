@@ -44,6 +44,7 @@ const CONNECTOR_BIND_DISTANCE = 24
 
 interface BoardCanvasProps {
   board: BoardState
+  interactive: boolean
   activeTool: Tool
   selectedIds: string[]
   viewport: Viewport
@@ -88,6 +89,7 @@ interface ResizePreview {
 
 export function BoardCanvas({
   board,
+  interactive,
   activeTool,
   selectedIds,
   viewport,
@@ -417,10 +419,11 @@ export function BoardCanvas({
   return (
     <div
       aria-label="Mirro whiteboard canvas"
-      className={`canvas-grid absolute inset-0 ${activeTool === 'hand' ? 'cursor-grab active:cursor-grabbing' : activeTool === 'sticky' || activeTool === 'rectangle' || activeTool === 'ellipse' || activeTool === 'text' || activeTool === 'frame' || activeTool === 'connector' || activeTool === 'arrow' ? 'cursor-crosshair' : 'cursor-default'}`}
+      aria-keyshortcuts="V H Space N R O T"
+      className={`canvas-grid absolute inset-0 ${interactive ? '' : 'pointer-events-none'} ${activeTool === 'hand' ? 'cursor-grab active:cursor-grabbing' : activeTool === 'sticky' || activeTool === 'rectangle' || activeTool === 'ellipse' || activeTool === 'text' || activeTool === 'frame' || activeTool === 'connector' || activeTool === 'arrow' ? 'cursor-crosshair' : 'cursor-default'}`}
       ref={canvasRef}
       role="region"
-      tabIndex={-1}
+      tabIndex={interactive ? 0 : -1}
       style={{
         backgroundSize: `${24 * viewport.scale}px ${24 * viewport.scale}px`,
         backgroundPosition: `${viewport.x}px ${viewport.y}px`,
@@ -428,7 +431,7 @@ export function BoardCanvas({
     >
       {dimensions.width > 0 && dimensions.height > 0 && (
         <Stage
-          draggable={activeTool === 'hand'}
+          draggable={interactive && activeTool === 'hand'}
           height={dimensions.height}
           onClick={(event) => {
             if (didMarquee.current) {
@@ -507,10 +510,11 @@ export function BoardCanvas({
               editingObjectId === null && (
               <Transformer
                 anchorFill="#fffefa"
-                anchorSize={8}
+                anchorSize={10 / viewport.scale}
                 anchorStroke="#5953c8"
-                borderDash={[4, 3]}
+                borderDash={[4 / viewport.scale, 3 / viewport.scale]}
                 borderStroke="#5953c8"
+                borderStrokeWidth={1 / viewport.scale}
                 boundBoxFunc={(oldBox, newBox) =>
                   newBox.width < MIN_OBJECT_SIZE || newBox.height < MIN_OBJECT_SIZE ? oldBox : newBox
                 }
@@ -545,6 +549,7 @@ export function BoardCanvas({
             onTextEditEnd()
           }}
           onChange={(event) => onTextChange(editingObject.id, event.target.value)}
+          spellCheck
           onKeyDown={(event) => {
             if (event.key === 'Escape') {
               event.preventDefault()
@@ -597,15 +602,19 @@ function CanvasBox({
   onDragMove,
   onDragEnd,
 }: CanvasBoxProps) {
+  const [hovered, setHovered] = useState(false)
   const offsetX = preview?.ids.includes(object.id) ? preview.dx : 0
   const offsetY = preview?.ids.includes(object.id) ? preview.dy : 0
   const draggable = activeTool === 'select' && !editing
+  const emphasized = selected || (hovered && activeTool === 'select' && !editing)
   const visualText = object.text || (object.type === 'sticky' ? NOTE_HINT : '')
   const textOpacity = object.text || object.type === 'sticky' ? 1 : 0.82
 
   return (
     <Group
       draggable={draggable}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
       onDblClick={() => {
         onDoubleClick()
       }}
@@ -633,12 +642,12 @@ function CanvasBox({
           cornerRadius={8}
           fill={object.fill}
           height={object.h}
-          shadowBlur={selected ? 15 : 10}
+          shadowBlur={selected ? 15 : emphasized ? 12 : 10}
           shadowColor="#302c21"
           shadowOffset={{ x: 0, y: 3 }}
-          shadowOpacity={selected ? 0.12 : 0.07}
-          stroke={selected ? '#5953c8' : object.stroke}
-          strokeWidth={selected ? 2 / viewportScale : object.strokeWidth}
+          shadowOpacity={selected ? 0.12 : emphasized ? 0.1 : 0.07}
+          stroke={emphasized ? '#5953c8' : object.stroke}
+          strokeWidth={emphasized ? 2 / viewportScale : object.strokeWidth}
           width={object.w}
         />
       )}
@@ -646,8 +655,8 @@ function CanvasBox({
         <Rect
           fill={object.fill}
           height={object.h}
-          stroke={selected ? '#5953c8' : object.stroke}
-          strokeWidth={selected ? 2 / viewportScale : object.strokeWidth}
+          stroke={emphasized ? '#5953c8' : object.stroke}
+          strokeWidth={emphasized ? 2 / viewportScale : object.strokeWidth}
           width={object.w}
         />
       )}
@@ -655,8 +664,8 @@ function CanvasBox({
         <Ellipse
           fill={object.fill}
           height={object.h}
-          stroke={selected ? '#5953c8' : object.stroke}
-          strokeWidth={selected ? 2 / viewportScale : object.strokeWidth}
+          stroke={emphasized ? '#5953c8' : object.stroke}
+          strokeWidth={emphasized ? 2 / viewportScale : object.strokeWidth}
           width={object.w}
           x={object.w / 2}
           y={object.h / 2}
@@ -667,8 +676,8 @@ function CanvasBox({
           <Rect
             fill={object.fill}
             height={object.h}
-            stroke={selected ? '#5953c8' : object.stroke}
-            strokeWidth={selected ? 2 / viewportScale : object.strokeWidth}
+            stroke={emphasized ? '#5953c8' : object.stroke}
+            strokeWidth={emphasized ? 2 / viewportScale : object.strokeWidth}
             width={object.w}
           />
           <Line
@@ -683,8 +692,8 @@ function CanvasBox({
         <Rect
           fill="rgba(255,255,255,0.01)"
           height={object.h}
-          stroke={selected ? '#5953c8' : 'rgba(0,0,0,0)'}
-          strokeWidth={selected ? 1 / viewportScale : 0}
+          stroke={emphasized ? '#5953c8' : 'rgba(0,0,0,0)'}
+          strokeWidth={emphasized ? 1 / viewportScale : 0}
           width={object.w}
         />
       )}
@@ -775,6 +784,7 @@ function CanvasConnector({
   onEndpointDragMove,
   onEndpointDragEnd,
 }: CanvasConnectorProps) {
+  const [hovered, setHovered] = useState(false)
   const [start, end] = getConnectorPoints(connector, objects)
   const startPoint = previewEndpoint?.endpointName === 'start'
     ? previewEndpoint.point
@@ -785,6 +795,7 @@ function CanvasConnector({
   const offsetX = preview?.ids.includes(connector.id) ? preview.dx : 0
   const offsetY = preview?.ids.includes(connector.id) ? preview.dy : 0
   const connectorBounds = getObjectBounds(connector, objects)
+  const emphasized = selected || (hovered && activeTool === 'select' && !editing)
   const points = [
     startPoint.x - connectorBounds.x,
     startPoint.y - connectorBounds.y,
@@ -803,6 +814,8 @@ function CanvasConnector({
   return (
     <Group
       draggable={activeTool === 'select' && !editing && !showHandles}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
       onDragEnd={(event) => {
         if (event.target === event.currentTarget) onDragEnd()
       }}
@@ -829,8 +842,8 @@ function CanvasConnector({
           pointerLength={10 / viewportScale}
           pointerWidth={9 / viewportScale}
           points={points}
-          stroke={selected ? '#5953c8' : connector.stroke}
-          strokeWidth={(selected ? connector.strokeWidth + 1 : connector.strokeWidth) / viewportScale}
+          stroke={emphasized ? '#5953c8' : connector.stroke}
+          strokeWidth={(selected ? connector.strokeWidth + 1 : hovered ? connector.strokeWidth + 0.5 : connector.strokeWidth) / viewportScale}
         />
       ) : (
         <Line
@@ -838,8 +851,8 @@ function CanvasConnector({
           hitStrokeWidth={hitPadding}
           onDragEnd={finishBodyDrag}
           points={points}
-          stroke={selected ? '#5953c8' : connector.stroke}
-          strokeWidth={(selected ? connector.strokeWidth + 1 : connector.strokeWidth) / viewportScale}
+          stroke={emphasized ? '#5953c8' : connector.stroke}
+          strokeWidth={(selected ? connector.strokeWidth + 1 : hovered ? connector.strokeWidth + 0.5 : connector.strokeWidth) / viewportScale}
         />
       )}
       {showHandles && (

@@ -22,8 +22,9 @@ import {
 import { boardHistoryReducer, createBoardHistory } from './features/board/boardHistory'
 import { cloneClipboard, createClipboard, type BoardClipboard } from './features/board/boardOperations'
 import { clearSavedBoard, loadBoard, saveBoard } from './features/board/boardStorage'
-import { fitBounds, type Viewport } from './features/board/coordinates'
+import { fitBounds, screenToWorld, type Viewport } from './features/board/coordinates'
 import { ZoomControls } from './features/board/ZoomControls'
+import { createSampleBoard } from './features/board/sampleBoard'
 
 export default function App() {
   const [history, dispatch] = useReducer(
@@ -40,6 +41,7 @@ export default function App() {
   const [saveStatus, setSaveStatus] = useState<'loading' | 'local' | 'saving' | 'saved' | 'error'>('loading')
   const [isLoaded, setIsLoaded] = useState(false)
   const [isDirty, setIsDirty] = useState(false)
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const clipboardRef = useRef<BoardClipboard | null>(null)
   const saveRevision = useRef(0)
   const spacePanTool = useRef<Tool | null>(null)
@@ -242,6 +244,45 @@ export default function App() {
     updateBoard({ type: 'object/geometryChanged', id, ...bounds })
   }
 
+  const loadExampleBoard = () => {
+    if (board.objects.length > 0) return
+    const example = createSampleBoard(() => crypto.randomUUID(), board.title)
+    dispatch({
+      type: 'board/edited',
+      actions: [{ type: 'objects/added', objects: example.objects }],
+    })
+    setSelectedIds([])
+    const bounds = combinedBounds(example.objects, example.objects)
+    if (bounds) setViewport(fitBounds(bounds, window.innerWidth, window.innerHeight))
+    setIsDirty(true)
+    setSaveStatus('saving')
+  }
+
+  const addFirstNote = () => {
+    const point = screenToWorld(
+      { x: window.innerWidth / 2, y: window.innerHeight / 2 },
+      viewport,
+    )
+    const id = createObject('sticky', point)
+    setSelectedIds([id])
+  }
+
+  const retrySave = async () => {
+    const revision = ++saveRevision.current
+    setSaveStatus('saving')
+    try {
+      await saveBoard(board)
+      if (revision !== saveRevision.current) return
+      setStorageError(null)
+      setSaveStatus('saved')
+      setIsDirty(false)
+    } catch (error) {
+      if (revision !== saveRevision.current) return
+      setStorageError(error instanceof Error ? error.message : 'Changes are not saved on this device.')
+      setSaveStatus('error')
+    }
+  }
+
   const replaceUnreadableBoard = async () => {
     try {
       await clearSavedBoard()
@@ -423,6 +464,7 @@ export default function App() {
 
       if (key === 'escape') {
         event.preventDefault()
+        setShortcutsOpen(false)
         closeHistoryGroup()
         cancelCanvasGesture.current()
         setSelectedIds([])
@@ -436,6 +478,10 @@ export default function App() {
       else if (key === 'r') setToolFromShortcut('rectangle')
       else if (key === 'o') setToolFromShortcut('ellipse')
       else if (key === 't') setToolFromShortcut('text')
+      else if (key === '?' || (event.code === 'Slash' && event.shiftKey)) {
+        event.preventDefault()
+        setShortcutsOpen((open) => !open)
+      }
     }
 
     const handleKeyUp = (event: KeyboardEvent) => {
@@ -455,12 +501,19 @@ export default function App() {
   const setTitle = (title: string) => {
     updateBoard({ type: 'board/titleChanged', title }, 'board-title')
   }
+  const saveMessage =
+    saveStatus === 'loading' ? 'Loading board'
+      : saveStatus === 'saving' ? 'Saving'
+        : saveStatus === 'saved' ? 'Saved on this device'
+          : saveStatus === 'error' ? 'Not saved locally'
+            : 'Local board'
 
   return (
     <main className="relative h-dvh w-screen overflow-hidden bg-canvas text-ink">
       <BoardCanvas
         activeTool={activeTool}
         board={board}
+        interactive={isLoaded}
         onConnectorEndpointChange={(id, endpointName, endpoint) =>
           updateBoard({ type: 'connector/endpointChanged', id, endpointName, endpoint })
         }
@@ -478,7 +531,7 @@ export default function App() {
       />
 
       <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between p-4 sm:p-5">
-        <div className="pointer-events-auto flex h-12 items-center gap-3 rounded-2xl border border-line bg-panel px-3 shadow-toolbar">
+        <div className="pointer-events-auto flex h-12 items-center gap-3 rounded-2xl border border-line bg-panel px-3 shadow-toolbar max-sm:gap-2 max-sm:px-2 mobile-header">
           <div
             aria-hidden="true"
             className="flex h-7 w-7 items-center justify-center rounded-[9px] bg-accent text-[13px] font-bold tracking-tight text-white"
@@ -489,7 +542,7 @@ export default function App() {
           <label className="sr-only" htmlFor="board-title">Board title</label>
           <input
             autoComplete="off"
-            className="w-36 border-0 bg-transparent text-sm font-semibold tracking-[-0.01em] text-ink outline-none placeholder:text-muted focus-visible:ring-2 focus-visible:ring-accent/40 sm:w-48"
+            className="w-28 border-0 bg-transparent text-sm font-semibold tracking-[-0.01em] text-ink outline-none placeholder:text-muted focus-visible:ring-2 focus-visible:ring-accent/40 sm:w-48 mobile-title"
             id="board-title"
             maxLength={80}
             onBlur={() => {
@@ -502,7 +555,7 @@ export default function App() {
           <span aria-hidden="true" className="h-5 w-px bg-line" />
           <button
             aria-label="Undo"
-            className="control-button"
+            className="control-button mobile-hide-control"
             disabled={history.past.length === 0}
             onClick={undo}
             title="Undo"
@@ -512,7 +565,7 @@ export default function App() {
           </button>
           <button
             aria-label="Redo"
-            className="control-button"
+            className="control-button mobile-hide-control"
             disabled={history.future.length === 0}
             onClick={redo}
             title="Redo"
@@ -520,18 +573,82 @@ export default function App() {
           >
             <Icon name="redo" className="h-4 w-4" />
           </button>
+          <button
+            aria-controls="keyboard-shortcuts-panel"
+            aria-expanded={shortcutsOpen}
+            aria-label="Keyboard shortcuts"
+            className={`control-button ${shortcutsOpen ? 'tool-button-active' : ''}`}
+            onClick={() => setShortcutsOpen((open) => !open)}
+            title="Keyboard shortcuts (?)"
+            type="button"
+          >
+            <Icon name="help" className="h-4 w-4" />
+          </button>
         </div>
 
-        <div aria-live="polite" className="pointer-events-auto mt-1 flex min-h-9 items-center gap-1.5 rounded-xl border border-line/80 bg-panel/90 px-2.5 text-[11px] font-medium text-muted shadow-sm backdrop-blur">
+        <div aria-label={saveMessage} aria-live="polite" className="pointer-events-auto mt-1 flex min-h-9 items-center gap-1.5 rounded-xl border border-line/80 bg-panel/90 px-2.5 text-[11px] font-medium text-muted shadow-sm backdrop-blur mobile-save-status" role="status">
           <Icon
-            className={`h-3.5 w-3.5 ${saveStatus === 'error' ? 'text-amber-700' : saveStatus === 'saved' ? 'text-emerald-700' : 'text-muted'}`}
+            className={`h-3.5 w-3.5 mobile-save-icon ${saveStatus === 'error' ? 'text-amber-700' : saveStatus === 'saved' ? 'text-emerald-700' : 'text-muted'}`}
             name={saveStatus === 'error' ? 'warning' : saveStatus === 'saved' ? 'check' : 'sticky'}
           />
-          <span>
-            {saveStatus === 'loading' ? 'Loading board' : saveStatus === 'saving' ? 'Saving' : saveStatus === 'saved' ? 'Saved on this device' : saveStatus === 'error' ? 'Not saved locally' : 'Local board'}
+          <span className="sr-only sm:not-sr-only">
+            {saveMessage}
           </span>
         </div>
       </header>
+
+      {shortcutsOpen && <KeyboardShortcutsPanel onClose={() => setShortcutsOpen(false)} />}
+      {saveStatus === 'error' && !needsRecovery && (
+        <div
+          className="absolute right-4 top-16 z-30 flex max-w-[min(26rem,calc(100vw-2rem))] items-start gap-3 rounded-xl border border-rose-200 bg-white px-3 py-2.5 text-xs text-rose-900 shadow-toolbar"
+          role="alert"
+        >
+          <div className="min-w-0">
+            <p className="font-semibold">Changes could not be saved</p>
+            <p className="mt-1 break-words text-rose-800">{storageError ?? 'Changes are not saved on this device.'}</p>
+          </div>
+          <button
+            className="shrink-0 rounded-lg bg-rose-50 px-2.5 py-1.5 font-semibold text-rose-900 hover:bg-rose-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-700"
+            onClick={retrySave}
+            type="button"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {isLoaded && !needsRecovery && board.objects.length === 0 && (
+        <section
+          aria-label="Getting started"
+          className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center px-4"
+        >
+          <div className="pointer-events-auto w-full max-w-sm rounded-2xl border border-line bg-panel/95 p-5 text-center shadow-toolbar backdrop-blur">
+            <p className="text-sm font-semibold text-ink">A clear space for your next idea</p>
+            <p className="mt-1.5 text-xs leading-5 text-muted">
+              Add a note to begin, or explore a small example with notes, shapes, connections, and frames.
+            </p>
+            <div className="mt-4 flex flex-wrap justify-center gap-2">
+              <button
+                className="rounded-lg bg-accent px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-accent/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                onClick={addFirstNote}
+                type="button"
+              >
+                Add a sticky note
+              </button>
+              <button
+                className="rounded-lg border border-line bg-white px-3 py-2 text-xs font-semibold text-ink transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                onClick={loadExampleBoard}
+                type="button"
+              >
+                Load example board
+              </button>
+            </div>
+            <p className="mt-3 text-[11px] text-muted">
+              Select <kbd>V</kbd> · Pan <kbd>H</kbd> or <kbd>Space</kbd> · Note <kbd>N</kbd> · Shortcuts <kbd>?</kbd>
+            </p>
+          </div>
+        </section>
+      )}
 
       <BoardToolbar activeTool={activeTool} onChange={setActiveTool} />
       {selectedObject && (
@@ -592,6 +709,62 @@ export default function App() {
   )
 }
 
+function KeyboardShortcutsPanel({ onClose }: { onClose: () => void }) {
+  const shortcuts = [
+    ['Select and move', 'V'],
+    ['Pan canvas', 'H or Space'],
+    ['Sticky note', 'N'],
+    ['Rectangle', 'R'],
+    ['Ellipse', 'O'],
+    ['Text', 'T'],
+    ['Copy / cut / paste', 'Ctrl/Cmd + C / X / V'],
+    ['Duplicate', 'Ctrl/Cmd + D'],
+    ['Undo / redo', 'Ctrl/Cmd + Z; redo: Ctrl/Cmd + Shift + Z or Y'],
+    ['Select all', 'Ctrl/Cmd + A'],
+    ['Delete selection', 'Delete or Backspace'],
+    ['Cancel / deselect', 'Escape'],
+  ]
+
+  return (
+    <section
+      aria-label="Keyboard shortcuts"
+      aria-modal="false"
+      className="absolute left-4 top-16 z-30 w-[min(22rem,calc(100vw-2rem))] rounded-2xl border border-line bg-panel p-4 shadow-toolbar sm:left-auto sm:right-5"
+      id="keyboard-shortcuts-panel"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') {
+          event.stopPropagation()
+          onClose()
+        }
+      }}
+      role="dialog"
+    >
+      <div className="flex items-center justify-between">
+        <h2 className="text-sm font-semibold text-ink">Keyboard shortcuts</h2>
+        <button
+          aria-label="Close keyboard shortcuts"
+          className="rounded-lg px-2 py-1 text-xs font-medium text-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          onClick={onClose}
+          type="button"
+        >
+          Close
+        </button>
+      </div>
+      <dl className="mt-3 space-y-2">
+        {shortcuts.map(([action, keys]) => (
+          <div className="flex items-center justify-between gap-3 text-xs" key={action}>
+            <dt className="text-muted">{action}</dt>
+            <dd className="text-right font-medium text-ink">{keys}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="mt-3 border-t border-line pt-3 text-[11px] leading-4 text-muted">
+        Shortcuts pause while you type in a text field.
+      </p>
+    </section>
+  )
+}
+
 interface ObjectStyleToolbarProps {
   object: CanvasObject
   onChange: (style: ObjectStylePatch) => void
@@ -623,7 +796,7 @@ function ObjectStyleToolbar({
   return (
     <section
       aria-label="Object formatting"
-      className="absolute left-1/2 top-[5.25rem] z-20 flex max-w-[calc(100vw-10rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-xl border border-line bg-panel/95 px-2.5 py-2 shadow-toolbar backdrop-blur"
+      className="absolute left-1/2 top-[5.25rem] z-20 flex max-w-[calc(100vw-10rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-xl border border-line bg-panel/95 px-2.5 py-2 shadow-toolbar backdrop-blur max-sm:top-16 max-sm:max-w-[calc(100vw-1rem)] max-sm:gap-1.5 max-sm:px-2"
     >
       {hasFill && (
         <div aria-label="Fill color" className="flex items-center gap-1" role="group">
@@ -778,7 +951,7 @@ function SelectionActions(props: SelectionActionsProps) {
   return (
     <section
       aria-label="Selection actions"
-      className="absolute left-1/2 top-[5.25rem] z-20 flex -translate-x-1/2 items-center gap-1 rounded-xl border border-line bg-panel/95 px-2 py-1.5 shadow-toolbar backdrop-blur"
+      className="absolute left-1/2 top-[5.25rem] z-20 flex -translate-x-1/2 items-center gap-1 rounded-xl border border-line bg-panel/95 px-2 py-1.5 shadow-toolbar backdrop-blur max-sm:top-16 max-sm:max-w-[calc(100vw-1rem)] max-sm:gap-0.5 max-sm:px-1"
     >
       <span className="px-2 text-xs font-medium text-muted">Multiple selected</span>
       <span aria-hidden="true" className="h-6 w-px bg-line" />

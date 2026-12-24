@@ -52,6 +52,27 @@ const connector: ConnectorObject = {
 }
 
 describe('boardReducer', () => {
+  it('creates, resizes, and deletes an object without changing its stable ID', () => {
+    const added = boardReducer(createInitialBoard(), { type: 'object/added', object: note })
+    const resized = boardReducer(added, {
+      type: 'object/geometryChanged',
+      id: note.id,
+      x: 50,
+      y: 70,
+      w: 240,
+      h: 180,
+    })
+
+    expect(resized.objects[0]).toMatchObject({
+      id: note.id,
+      x: 50,
+      y: 70,
+      w: 240,
+      h: 180,
+    })
+    expect(boardReducer(resized, { type: 'objects/deleted', ids: [note.id] }).objects).toEqual([])
+  })
+
   it('adds a note to a containing frame and moves the frame and member once', () => {
     const withFrame = boardReducer(createInitialBoard(), { type: 'object/added', object: frame })
     const withNote = boardReducer(withFrame, { type: 'object/added', object: note })
