@@ -556,6 +556,7 @@ export default function App() {
           />
         </div>
         <div className="editor-header-actions">
+          <a className="editor-secondary px-2 py-1 text-xs" href="/shared">Shared boards</a>
           <div className="editor-save" data-status={saveStatus} role="status" aria-live="polite" title={saveMessage}>
             <Icon name={saveStatus === 'error' ? 'warning' : saveStatus === 'saved' ? 'check' : 'device'} />
             <span>{saveMessage}</span>

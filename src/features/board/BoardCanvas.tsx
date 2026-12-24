@@ -47,6 +47,7 @@ const BOARD_FONT = 'system-ui, "Segoe UI", sans-serif'
 interface BoardCanvasProps {
   board: BoardState
   interactive: boolean
+  readOnly?: boolean
   activeTool: Tool
   selectedIds: string[]
   viewport: Viewport
@@ -98,6 +99,7 @@ interface ResizePreview {
 export function BoardCanvas({
   board,
   interactive,
+  readOnly = false,
   activeTool,
   selectedIds,
   viewport,
@@ -228,6 +230,10 @@ export function BoardCanvas({
     position: WorldPoint,
   ) => {
     if (activeTool !== 'select') return
+    if (readOnly) {
+      onSelect([object.id])
+      return
+    }
     const nextIds = selectedIds.includes(object.id)
       ? selectedIds
       : selectObject(object.id, event.evt.shiftKey)
@@ -376,6 +382,7 @@ export function BoardCanvas({
       finishDrag,
       moveDrag,
       editText(id) {
+        if (readOnly) return
         onSelect([id])
         setEditingObjectId(id)
       },
@@ -399,7 +406,7 @@ export function BoardCanvas({
   const keepMounted = (id: string) =>
     id === editingObjectId || id === resizePreview?.id || id === dragPreview?.id
     || id === connectorPreview?.id || (activeTool === 'select' && id === selectedObject?.id)
-  const editing = editingObjectId !== null
+  const editing = readOnly || editingObjectId !== null
   const renderBox = (object: BoxObject) => {
     if (!keepMounted(object.id) && !isBoxInView(object, view, dragPreview)) return null
     const moving = dragPreview?.ids.has(object.id) ? dragPreview : null
@@ -432,7 +439,7 @@ export function BoardCanvas({
         key={connector.id}
         previewEndpoint={connectorPreview?.id === connector.id ? connectorPreview : null}
         selected={selectedSet.has(connector.id)}
-        showHandles={selectedObject?.id === connector.id}
+        showHandles={!readOnly && selectedObject?.id === connector.id}
         viewportScale={viewport.scale}
       />
     )
@@ -524,7 +531,7 @@ export function BoardCanvas({
               />
             )}
 
-            {selectedObject &&
+            {!readOnly && selectedObject &&
               isBoxObject(selectedObject) &&
               activeTool === 'select' &&
               editingObjectId === null && (
