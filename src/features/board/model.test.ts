@@ -134,4 +134,71 @@ describe('boardReducer', () => {
       end: { kind: 'free', x: 230, y: 200 },
     })
   })
+
+  it('detaches surviving connector endpoints when deleting their target', () => {
+    const bound: ConnectorObject = {
+      ...connector,
+      start: { kind: 'bound', targetId: note.id, anchor: { u: 1, v: 0.5 } },
+    }
+    const board = boardReducer(createInitialBoard(), {
+      type: 'objects/added',
+      objects: [note, bound],
+    })
+    const deleted = boardReducer(board, { type: 'objects/deleted', ids: [note.id] })
+
+    expect(deleted.objects).toEqual([{
+      ...bound,
+      start: { kind: 'free', x: note.x + note.w, y: note.y + note.h / 2 },
+    }])
+    expect(board.objects).toHaveLength(2)
+  })
+
+  it('does not reassign existing frame members when deleting unrelated objects', () => {
+    const overlappingFrame = { ...frame, id: 'frame-b', x: 10, y: 10 }
+    const member = { ...note, frameId: frame.id }
+    const board = {
+      title: 'Board',
+      objects: [frame, overlappingFrame, member, connector],
+    }
+
+    const deleted = boardReducer(board, { type: 'objects/deleted', ids: [connector.id] })
+
+    expect(deleted.objects.find((object) => object.id === member.id)?.frameId).toBe(frame.id)
+  })
+
+  it('moves selected objects one layer while preserving their relative order', () => {
+    const second = { ...note, id: 'note-b' }
+    const third = { ...note, id: 'note-c' }
+    const board = { ...createInitialBoard(), objects: [note, second, third] }
+    const forward = boardReducer(board, {
+      type: 'objects/layerChanged',
+      ids: [note.id, third.id],
+      direction: 'forward',
+    })
+    const backward = boardReducer(forward, {
+      type: 'objects/layerChanged',
+      ids: [note.id, third.id],
+      direction: 'backward',
+    })
+
+    expect(forward.objects.map((object) => object.id)).toEqual(['note-b', 'note-a', 'note-c'])
+    expect(backward.objects.map((object) => object.id)).toEqual(['note-a', 'note-c', 'note-b'])
+  })
+
+  it('adds a duplicated frame with its members without changing existing membership', () => {
+    const original = boardReducer(
+      boardReducer(createInitialBoard(), { type: 'object/added', object: frame }),
+      { type: 'object/added', object: note },
+    )
+    const copiedFrame = { ...frame, id: 'frame-b', x: 24, y: 24 }
+    const copiedNote = { ...note, id: 'note-b', x: 64, y: 84, frameId: copiedFrame.id }
+    const duplicated = boardReducer(original, {
+      type: 'objects/added',
+      objects: [copiedFrame, copiedNote],
+    })
+
+    expect(duplicated.objects.find((object) => object.id === note.id)?.frameId).toBe(frame.id)
+    expect(duplicated.objects.find((object) => object.id === copiedNote.id)?.frameId)
+      .toBe(copiedFrame.id)
+  })
 })

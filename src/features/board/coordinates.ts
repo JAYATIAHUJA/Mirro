@@ -3,6 +3,13 @@ export interface Point {
   y: number
 }
 
+export interface CanvasBounds {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
 export interface Viewport {
   x: number
   y: number
@@ -31,5 +38,27 @@ export function zoomAtPoint(
     scale,
     x: point.x - worldPoint.x * scale,
     y: point.y - worldPoint.y * scale,
+  }
+}
+
+export function fitBounds(
+  bounds: CanvasBounds,
+  width: number,
+  height: number,
+  padding = 80,
+): Viewport {
+  const availableWidth = Math.max(1, width - padding * 2)
+  const availableHeight = Math.max(1, height - padding * 2)
+  const scale = Math.min(
+    MAX_ZOOM,
+    Math.max(
+      MIN_ZOOM,
+      Math.min(availableWidth / Math.max(1, bounds.w), availableHeight / Math.max(1, bounds.h)),
+    ),
+  )
+  return {
+    scale,
+    x: width / 2 - (bounds.x + bounds.w / 2) * scale,
+    y: height / 2 - (bounds.y + bounds.h / 2) * scale,
   }
 }

@@ -58,6 +58,8 @@ interface BoardCanvasProps {
   ) => void
   onSelect: (ids: string[]) => void
   onTextChange: (id: string, text: string) => void
+  onTextEditEnd: () => void
+  onRegisterCancel: (cancel: () => void) => void
   onViewportChange: (viewport: Viewport) => void
 }
 
@@ -96,6 +98,8 @@ export function BoardCanvas({
   onConnectorEndpointChange,
   onSelect,
   onTextChange,
+  onTextEditEnd,
+  onRegisterCancel,
   onViewportChange,
 }: BoardCanvasProps) {
   const canvasRef = useRef<HTMLDivElement>(null)
@@ -134,6 +138,26 @@ export function BoardCanvas({
     observer.observe(element)
     return () => observer.disconnect()
   }, [])
+
+  const cancelGesture = useCallback(() => {
+    marqueeGesture.current = null
+    connectorGesture.current = null
+    pendingTextEdit.current = null
+    dragOrigin.current = null
+    didMarquee.current = false
+    groupRefs.current.forEach((node) => node.stopDrag())
+    transformerRef.current?.stopTransform()
+    setMarquee(null)
+    setConnectorDraft(null)
+    setDragPreview(null)
+    setConnectorPreview(null)
+    setResizePreview(null)
+  }, [])
+
+  useEffect(() => {
+    onRegisterCancel(cancelGesture)
+    return () => onRegisterCancel(() => {})
+  }, [cancelGesture, onRegisterCancel])
 
   useEffect(() => {
     const transformer = transformerRef.current
@@ -327,9 +351,6 @@ export function BoardCanvas({
   }
 
   const boxObjects = board.objects.filter((object): object is BoxObject => isBoxObject(object))
-  const connectorObjects = board.objects.filter(
-    (object): object is ConnectorObject => object.type === 'connector',
-  )
   const displayObjects = board.objects.map((object) => {
     if (!isBoxObject(object)) return object
     if (resizePreview?.id === object.id) return { ...object, ...resizePreview.bounds }
@@ -338,6 +359,60 @@ export function BoardCanvas({
     }
     return object
   })
+  const renderBox = (object: BoxObject) => (
+    <CanvasBox
+      activeTool={activeTool}
+      editing={editingObjectId !== null}
+      key={object.id}
+      object={object}
+      onDoubleClick={() => {
+        onSelect([object.id])
+        setEditingObjectId(object.id)
+      }}
+      onDragEnd={finishDrag}
+      onDragMove={(id, x, y) => {
+        const origin = dragOrigin.current
+        if (origin?.id === id) setDragPreview({ ids: origin.ids, dx: x - origin.x, dy: y - origin.y })
+      }}
+      onMouseDown={(event, point) => beginObjectDrag(object, event, point)}
+      onConnectorStart={beginConnectorFromObject}
+      selected={selectedIds.includes(object.id)}
+      setRef={setGroupRef}
+      viewportScale={viewport.scale}
+      preview={dragPreview}
+    />
+  )
+  const renderConnector = (connector: ConnectorObject) => (
+    <CanvasConnector
+      activeTool={activeTool}
+      connector={connector}
+      editing={editingObjectId !== null}
+      key={connector.id}
+      objects={displayObjects}
+      onDragEnd={finishDrag}
+      onDragMove={(id, x, y) => {
+        const origin = dragOrigin.current
+        if (origin?.id === id) setDragPreview({ ids: origin.ids, dx: x - origin.x, dy: y - origin.y })
+      }}
+      onBodyMove={(id, dx, dy) => {
+        dragOrigin.current = null
+        setDragPreview(null)
+        onMoveObjects([id], dx, dy)
+      }}
+      onEndpointDragMove={(endpointName, point) =>
+        setConnectorPreview({ id: connector.id, endpointName, point })
+      }
+      onEndpointDragEnd={(endpointName, point) =>
+        changeConnectorEndpoint(connector, endpointName, point)
+      }
+      onMouseDown={(event, point) => beginObjectDrag(connector, event, point)}
+      preview={dragPreview}
+      previewEndpoint={connectorPreview?.id === connector.id ? connectorPreview : null}
+      selected={selectedIds.includes(connector.id)}
+      showHandles={selectedIds.length === 1 && selectedIds[0] === connector.id}
+      viewportScale={viewport.scale}
+    />
+  )
 
   return (
     <div
@@ -345,6 +420,7 @@ export function BoardCanvas({
       className={`canvas-grid absolute inset-0 ${activeTool === 'hand' ? 'cursor-grab active:cursor-grabbing' : activeTool === 'sticky' || activeTool === 'rectangle' || activeTool === 'ellipse' || activeTool === 'text' || activeTool === 'frame' || activeTool === 'connector' || activeTool === 'arrow' ? 'cursor-crosshair' : 'cursor-default'}`}
       ref={canvasRef}
       role="region"
+      tabIndex={-1}
       style={{
         backgroundSize: `${24 * viewport.scale}px ${24 * viewport.scale}px`,
         backgroundPosition: `${viewport.x}px ${viewport.y}px`,
@@ -368,6 +444,7 @@ export function BoardCanvas({
             if (event.target === event.currentTarget) handleStageDrag(event.target as KonvaStage)
           }}
           onMouseDown={(event) => {
+            canvasRef.current?.focus({ preventScroll: true })
             const stage = event.target.getStage()
             const createsOnCanvas =
               activeTool !== 'select' &&
@@ -394,85 +471,10 @@ export function BoardCanvas({
           y={viewport.y}
         >
           <Layer>
-            {boxObjects.filter((object) => object.type === 'frame').map((object) => (
-              <CanvasBox
-                activeTool={activeTool}
-                editing={editingObjectId !== null}
-                key={object.id}
-                object={object}
-                onDoubleClick={() => {
-                  onSelect([object.id])
-                  setEditingObjectId(object.id)
-                }}
-                onDragEnd={finishDrag}
-                onDragMove={(id, x, y) => {
-                  const origin = dragOrigin.current
-                  if (origin?.id === id) setDragPreview({ ids: origin.ids, dx: x - origin.x, dy: y - origin.y })
-                }}
-                onMouseDown={(event, point) => beginObjectDrag(object, event, point)}
-                onConnectorStart={beginConnectorFromObject}
-                selected={selectedIds.includes(object.id)}
-                setRef={setGroupRef}
-                viewportScale={viewport.scale}
-                preview={dragPreview}
-              />
-            ))}
-
-            {boxObjects.filter((object) => object.type !== 'frame').map((object) => (
-              <CanvasBox
-                activeTool={activeTool}
-                editing={editingObjectId !== null}
-                key={object.id}
-                object={object}
-                onDoubleClick={() => {
-                  onSelect([object.id])
-                  setEditingObjectId(object.id)
-                }}
-                onDragEnd={finishDrag}
-                onDragMove={(id, x, y) => {
-                  const origin = dragOrigin.current
-                  if (origin?.id === id) setDragPreview({ ids: origin.ids, dx: x - origin.x, dy: y - origin.y })
-                }}
-                onMouseDown={(event, point) => beginObjectDrag(object, event, point)}
-                onConnectorStart={beginConnectorFromObject}
-                selected={selectedIds.includes(object.id)}
-                setRef={setGroupRef}
-                viewportScale={viewport.scale}
-                preview={dragPreview}
-              />
-            ))}
-
-            {connectorObjects.map((connector) => (
-              <CanvasConnector
-                activeTool={activeTool}
-                connector={connector}
-                editing={editingObjectId !== null}
-                key={connector.id}
-                objects={displayObjects}
-                onDragEnd={finishDrag}
-                onDragMove={(id, x, y) => {
-                  const origin = dragOrigin.current
-                  if (origin?.id === id) setDragPreview({ ids: origin.ids, dx: x - origin.x, dy: y - origin.y })
-                }}
-                onBodyMove={(id, dx, dy) => {
-                  dragOrigin.current = null
-                  setDragPreview(null)
-                  onMoveObjects([id], dx, dy)
-                }}
-                onEndpointDragMove={(endpointName, point) =>
-                  setConnectorPreview({ id: connector.id, endpointName, point })
-                }
-                onEndpointDragEnd={(endpointName, point) =>
-                  changeConnectorEndpoint(connector, endpointName, point)
-                }
-                onMouseDown={(event, point) => beginObjectDrag(connector, event, point)}
-                preview={dragPreview}
-                previewEndpoint={connectorPreview?.id === connector.id ? connectorPreview : null}
-                selected={selectedIds.includes(connector.id)}
-                showHandles={selectedIds.length === 1 && selectedIds[0] === connector.id}
-                viewportScale={viewport.scale}
-              />
-            ))}
+            {boxObjects.filter((object) => object.type === 'frame').map(renderBox)}
+            {board.objects
+              .filter((object) => object.type !== 'frame')
+              .map((object) => object.type === 'connector' ? renderConnector(object) : renderBox(object))}
 
             {marquee && (
               <Rect
@@ -538,7 +540,10 @@ export function BoardCanvas({
           aria-label={editorLabel(editingObject)}
           autoFocus
           className="note-editor"
-          onBlur={() => setEditingObjectId(null)}
+          onBlur={() => {
+            setEditingObjectId(null)
+            onTextEditEnd()
+          }}
           onChange={(event) => onTextChange(editingObject.id, event.target.value)}
           onKeyDown={(event) => {
             if (event.key === 'Escape') {

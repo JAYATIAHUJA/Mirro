@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { screenToWorld, zoomAtPoint, type Viewport } from './coordinates'
+import { fitBounds, screenToWorld, zoomAtPoint, type Viewport } from './coordinates'
 
 describe('canvas coordinate transforms', () => {
   it('converts screen coordinates to world coordinates', () => {
@@ -23,5 +23,18 @@ describe('canvas coordinate transforms', () => {
 
     expect(next.scale).toBe(3)
     expect(screenToWorld(cursor, next)).toEqual(screenToWorld(cursor, viewport))
+  })
+
+  it('fits world bounds into the view and keeps their center centered', () => {
+    const bounds = { x: 100, y: 200, w: 400, h: 200 }
+    const viewport = fitBounds(bounds, 1000, 800)
+
+    expect(viewport.scale).toBe(2.1)
+    expect(screenToWorld({ x: 500, y: 400 }, viewport)).toEqual({ x: 300, y: 300 })
+  })
+
+  it('clamps fit zoom to the supported minimum and maximum', () => {
+    expect(fitBounds({ x: 0, y: 0, w: 10000, h: 10000 }, 400, 300).scale).toBe(0.25)
+    expect(fitBounds({ x: 0, y: 0, w: 1, h: 1 }, 400, 300).scale).toBe(3)
   })
 })

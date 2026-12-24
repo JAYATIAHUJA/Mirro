@@ -13,6 +13,15 @@ export type IconName =
   | 'reset'
   | 'check'
   | 'warning'
+  | 'undo'
+  | 'redo'
+  | 'copy'
+  | 'duplicate'
+  | 'delete'
+  | 'forward'
+  | 'backward'
+  | 'fit'
+  | 'fitSelection'
 
 interface IconProps {
   name: IconName
@@ -60,5 +69,23 @@ export function Icon({ name, className = 'h-5 w-5' }: IconProps) {
       return <svg {...shared}><path d="m5 12 4 4L19 6" /></svg>
     case 'warning':
       return <svg {...shared}><path d="M12 3 2.8 19h18.4L12 3Z" /><path d="M12 9v4M12 16.5h.01" /></svg>
+    case 'undo':
+      return <svg {...shared}><path d="M9 14 4 9l5-5" /><path d="M4.5 9H14a6 6 0 0 1 0 12h-2" /></svg>
+    case 'redo':
+      return <svg {...shared}><path d="m15 14 5-5-5-5" /><path d="M19.5 9H10a6 6 0 0 0 0 12h2" /></svg>
+    case 'copy':
+      return <svg {...shared}><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3" /></svg>
+    case 'duplicate':
+      return <svg {...shared}><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3" /><path d="M12 14h4M14 12v4" /></svg>
+    case 'delete':
+      return <svg {...shared}><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" /></svg>
+    case 'forward':
+      return <svg {...shared}><path d="M4 17h7V7" /><path d="m8 11 3-4 3 4" /><path d="M14 17h6" /></svg>
+    case 'backward':
+      return <svg {...shared}><path d="M4 17h6V7" /><path d="m7 11 3-4 3 4" /><path d="M14 17h6" /></svg>
+    case 'fit':
+      return <svg {...shared}><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /><path d="m4 4 6 6m10-6-6 6M4 20l6-6m10 6-6-6" /></svg>
+    case 'fitSelection':
+      return <svg {...shared}><rect x="5" y="5" width="14" height="14" rx="2" /><path d="M9 9h6v6H9zM3 9V5a2 2 0 0 1 2-2h4M21 9V5a2 2 0 0 0-2-2h-4M3 15v4a2 2 0 0 0 2 2h4M21 15v4a2 2 0 0 1-2 2h-4" /></svg>
   }
 }

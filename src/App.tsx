@@ -1,51 +1,113 @@
-import { useReducer, useState } from 'react'
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { Icon } from './components/Icon'
 import { BoardCanvas } from './features/board/BoardCanvas'
 import { BoardToolbar, type Tool } from './features/board/BoardToolbar'
 import {
-  boardReducer,
   COLOR_SWATCHES,
   createInitialBoard,
   getMovementIds,
   TEXT_COLORS,
   type BoardAction,
+  type BoardState,
   type CanvasObject,
   type ConnectorEndpoint,
   type ObjectStylePatch,
 } from './features/board/model'
 import {
   getConnectorPoints,
+  getObjectBounds,
   type Bounds,
   type WorldPoint,
 } from './features/board/geometry'
+import { boardHistoryReducer, createBoardHistory } from './features/board/boardHistory'
+import { cloneClipboard, createClipboard, type BoardClipboard } from './features/board/boardOperations'
 import { clearSavedBoard, loadBoard, saveBoard } from './features/board/boardStorage'
-import type { Viewport } from './features/board/coordinates'
+import { fitBounds, type Viewport } from './features/board/coordinates'
 import { ZoomControls } from './features/board/ZoomControls'
 
 export default function App() {
-  const [initialLoad] = useState(loadBoard)
-  const [board, dispatch] = useReducer(boardReducer, initialLoad.board)
+  const [history, dispatch] = useReducer(
+    boardHistoryReducer,
+    createInitialBoard(),
+    createBoardHistory,
+  )
+  const board = history.present
   const [activeTool, setActiveTool] = useState<Tool>('select')
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [viewport, setViewport] = useState<Viewport>({ x: 0, y: 0, scale: 1 })
-  const [needsRecovery, setNeedsRecovery] = useState(initialLoad.error !== null)
-  const [storageError, setStorageError] = useState<string | null>(initialLoad.error)
-  const [hasSaved, setHasSaved] = useState(initialLoad.hasStoredBoard && initialLoad.error === null)
+  const [needsRecovery, setNeedsRecovery] = useState(false)
+  const [storageError, setStorageError] = useState<string | null>(null)
+  const [saveStatus, setSaveStatus] = useState<'loading' | 'local' | 'saving' | 'saved' | 'error'>('loading')
+  const [isLoaded, setIsLoaded] = useState(false)
+  const [isDirty, setIsDirty] = useState(false)
+  const clipboardRef = useRef<BoardClipboard | null>(null)
+  const saveRevision = useRef(0)
+  const spacePanTool = useRef<Tool | null>(null)
+  const cancelCanvasGesture = useRef<() => void>(() => {})
+  const activeToolRef = useRef(activeTool)
+  const registerCanvasCancel = useCallback((cancel: () => void) => {
+    cancelCanvasGesture.current = cancel
+  }, [])
+  const shortcutsRef = useRef<{
+    board: BoardState
+    isLoaded: boolean
+    undo: () => void
+    redo: () => void
+    copy: () => void
+    cut: () => void
+    paste: () => void
+    duplicate: () => void
+    delete: () => void
+  } | null>(null)
   const selectedObject = selectedIds.length === 1
     ? board.objects.find((object) => object.id === selectedIds[0])
     : undefined
 
-  const updateBoards = (actions: BoardAction[]) => {
-    const nextBoard = actions.reduce(boardReducer, board)
-    actions.forEach(dispatch)
-    if (!needsRecovery) {
-      const error = saveBoard(nextBoard)
-      setStorageError(error)
-      if (!error) setHasSaved(true)
-    }
+  useEffect(() => {
+    let active = true
+    loadBoard().then((result) => {
+      if (!active) return
+      dispatch({ type: 'history/loaded', board: result.board })
+      setNeedsRecovery(result.error !== null)
+      setStorageError(result.error ?? result.storageError)
+      setSaveStatus(result.error || result.storageError ? 'error' : result.hasStoredBoard ? 'saved' : 'local')
+      setIsLoaded(true)
+    }).catch((error: unknown) => {
+      if (!active) return
+      setStorageError(`Saved board could not be loaded: ${error instanceof Error ? error.message : 'Unknown browser storage error.'}`)
+      setSaveStatus('error')
+      setIsLoaded(true)
+    })
+    return () => { active = false }
+  }, [])
+
+  useEffect(() => {
+    if (!isLoaded || !isDirty || needsRecovery) return
+    const revision = ++saveRevision.current
+    const timeout = window.setTimeout(() => {
+      saveBoard(board).then(() => {
+        if (revision !== saveRevision.current) return
+        setStorageError(null)
+        setSaveStatus('saved')
+        setIsDirty(false)
+      }).catch((error: unknown) => {
+        if (revision !== saveRevision.current) return
+        setStorageError(error instanceof Error ? error.message : 'Changes are not saved on this device.')
+        setSaveStatus('error')
+      })
+    }, 250)
+    return () => window.clearTimeout(timeout)
+  }, [board, isDirty, isLoaded, needsRecovery])
+
+  const updateBoards = (actions: BoardAction[], group?: string) => {
+    if (actions.length === 0) return
+    dispatch({ type: 'board/edited', actions, group })
+    setIsDirty(true)
+    setSaveStatus('saving')
   }
 
-  const updateBoard = (action: BoardAction) => updateBoards([action])
+  const updateBoard = (action: BoardAction, group?: string) => updateBoards([action], group)
+  const closeHistoryGroup = () => dispatch({ type: 'history/closeGroup' })
 
   const createObject = (tool: Tool, point: WorldPoint): string => {
     const id = crypto.randomUUID()
@@ -180,25 +242,218 @@ export default function App() {
     updateBoard({ type: 'object/geometryChanged', id, ...bounds })
   }
 
-  const replaceUnreadableBoard = () => {
-    const error = clearSavedBoard()
-    if (error) {
-      setStorageError(error)
+  const replaceUnreadableBoard = async () => {
+    try {
+      await clearSavedBoard()
+    } catch (error) {
+      setStorageError(error instanceof Error ? error.message : 'Saved board data could not be replaced.')
       return
     }
 
     const freshBoard = createInitialBoard()
-    dispatch({ type: 'board/reset' })
+    dispatch({ type: 'history/loaded', board: freshBoard })
     setSelectedIds([])
     setViewport({ x: 0, y: 0, scale: 1 })
     setNeedsRecovery(false)
-    const saveError = saveBoard(freshBoard)
-    setStorageError(saveError)
-    setHasSaved(saveError === null)
+    setStorageError(null)
+    setIsDirty(true)
+    setSaveStatus('saving')
   }
 
   const applyStyle = (style: ObjectStylePatch) => {
-    if (selectedObject) updateBoard({ type: 'object/styleChanged', id: selectedObject.id, style })
+    if (selectedObject) updateBoard(
+      { type: 'object/styleChanged', id: selectedObject.id, style },
+      style.strokeWidth === undefined ? undefined : `style:${selectedObject.id}:strokeWidth`,
+    )
+  }
+
+  const deleteSelection = useCallback(() => {
+    if (selectedIds.length === 0) return
+    dispatch({
+      type: 'board/edited',
+      actions: [{ type: 'objects/deleted', ids: selectedIds }],
+    })
+    setIsDirty(true)
+    setSaveStatus('saving')
+    setSelectedIds([])
+  }, [selectedIds])
+
+  const copySelection = useCallback(() => {
+    const clipboard = createClipboard(board, selectedIds)
+    if (clipboard) clipboardRef.current = clipboard
+  }, [board, selectedIds])
+
+  const cutSelection = useCallback(() => {
+    const clipboard = createClipboard(board, selectedIds)
+    if (!clipboard) return
+    clipboardRef.current = clipboard
+    dispatch({
+      type: 'board/edited',
+      actions: [{ type: 'objects/deleted', ids: clipboard.objects.map((object) => object.id) }],
+    })
+    setIsDirty(true)
+    setSaveStatus('saving')
+    setSelectedIds([])
+  }, [board, selectedIds])
+
+  const pasteSelection = useCallback(() => {
+    const clipboard = clipboardRef.current
+    if (!clipboard) return
+    const offset = 24 * (clipboard.pasteCount + 1)
+    const pasted = cloneClipboard(board, clipboard, offset)
+    if (pasted.length === 0) return
+    clipboardRef.current = { ...clipboard, pasteCount: clipboard.pasteCount + 1 }
+    dispatch({ type: 'board/edited', actions: [{ type: 'objects/added', objects: pasted }] })
+    setIsDirty(true)
+    setSaveStatus('saving')
+    setSelectedIds(pasted.map((object) => object.id))
+  }, [board])
+
+  const duplicateSelection = useCallback(() => {
+    const clipboard = createClipboard(board, selectedIds)
+    if (!clipboard) return
+    const copies = cloneClipboard(board, clipboard, 24)
+    dispatch({ type: 'board/edited', actions: [{ type: 'objects/added', objects: copies }] })
+    setIsDirty(true)
+    setSaveStatus('saving')
+    setSelectedIds(copies.map((object) => object.id))
+  }, [board, selectedIds])
+
+  const changeSelectionLayer = (direction: 'forward' | 'backward') => {
+    if (selectedIds.length > 0) {
+      updateBoard({ type: 'objects/layerChanged', ids: selectedIds, direction })
+    }
+  }
+
+  const fitObjects = (objects: CanvasObject[]) => {
+    const bounds = combinedBounds(objects, board.objects)
+    if (bounds) setViewport(fitBounds(bounds, window.innerWidth, window.innerHeight))
+  }
+
+  const fitAllObjects = () => fitObjects(board.objects)
+  const fitSelectedObjects = () => {
+    const ids = new Set(selectedIds)
+    fitObjects(board.objects.filter((object) => ids.has(object.id)))
+  }
+
+  const undo = useCallback(() => {
+    const previous = history.past[history.past.length - 1]
+    if (!previous) return
+    const remaining = new Set(previous.objects.map((object) => object.id))
+    setSelectedIds((ids) => ids.filter((id) => remaining.has(id)))
+    setIsDirty(true)
+    setSaveStatus('saving')
+    dispatch({ type: 'history/undo' })
+  }, [history])
+  const redo = useCallback(() => {
+    const next = history.future[0]
+    if (!next) return
+    const available = new Set(next.objects.map((object) => object.id))
+    setSelectedIds((ids) => ids.filter((id) => available.has(id)))
+    setIsDirty(true)
+    setSaveStatus('saving')
+    dispatch({ type: 'history/redo' })
+  }, [history])
+
+  useEffect(() => {
+    activeToolRef.current = activeTool
+    shortcutsRef.current = {
+      board,
+      isLoaded,
+      undo,
+      redo,
+      copy: copySelection,
+      cut: cutSelection,
+      paste: pasteSelection,
+      duplicate: duplicateSelection,
+      delete: deleteSelection,
+    }
+  }, [activeTool, board, isLoaded, undo, redo, copySelection, cutSelection, pasteSelection, duplicateSelection, deleteSelection])
+
+  useEffect(() => {
+    const isEditable = (target: EventTarget | null) =>
+      target instanceof HTMLElement &&
+      (target.isContentEditable || target.closest('input, textarea, select, [contenteditable="true"]') !== null)
+
+    const setToolFromShortcut = (tool: Tool) => {
+      if (spacePanTool.current !== null) spacePanTool.current = tool
+      setActiveTool(tool)
+    }
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const current = shortcutsRef.current
+      if (!current?.isLoaded || isEditable(event.target)) return
+      if (event.key === ' ' && !(event.target instanceof HTMLButtonElement)) {
+        event.preventDefault()
+        if (spacePanTool.current === null) {
+          spacePanTool.current = activeToolRef.current
+          setActiveTool('hand')
+        }
+        return
+      }
+
+      const key = event.key.toLowerCase()
+      const modifier = event.metaKey || event.ctrlKey
+      if (modifier) {
+        if (key === 'z') {
+          event.preventDefault()
+          if (event.shiftKey) current.redo()
+          else current.undo()
+        } else if (key === 'y') {
+          event.preventDefault()
+          current.redo()
+        } else if (key === 'a') {
+          event.preventDefault()
+          setSelectedIds(current.board.objects.map((object) => object.id))
+        } else if (key === 'c') {
+          event.preventDefault()
+          current.copy()
+        } else if (key === 'x') {
+          event.preventDefault()
+          current.cut()
+        } else if (key === 'v') {
+          event.preventDefault()
+          current.paste()
+        } else if (key === 'd') {
+          event.preventDefault()
+          current.duplicate()
+        }
+        return
+      }
+
+      if (key === 'escape') {
+        event.preventDefault()
+        closeHistoryGroup()
+        cancelCanvasGesture.current()
+        setSelectedIds([])
+        setToolFromShortcut('select')
+      } else if (key === 'delete' || key === 'backspace') {
+        event.preventDefault()
+        current.delete()
+      } else if (key === 'v') setToolFromShortcut('select')
+      else if (key === 'h') setToolFromShortcut('hand')
+      else if (key === 'n') setToolFromShortcut('sticky')
+      else if (key === 'r') setToolFromShortcut('rectangle')
+      else if (key === 'o') setToolFromShortcut('ellipse')
+      else if (key === 't') setToolFromShortcut('text')
+    }
+
+    const handleKeyUp = (event: KeyboardEvent) => {
+      if (event.key !== ' ' || spacePanTool.current === null) return
+      setActiveTool(spacePanTool.current)
+      spacePanTool.current = null
+    }
+
+    window.addEventListener('keydown', handleKeyDown)
+    window.addEventListener('keyup', handleKeyUp)
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown)
+      window.removeEventListener('keyup', handleKeyUp)
+    }
+  }, [])
+
+  const setTitle = (title: string) => {
+    updateBoard({ type: 'board/titleChanged', title }, 'board-title')
   }
 
   return (
@@ -214,7 +469,9 @@ export default function App() {
         onMoveObjects={moveObjects}
         onResizeObject={resizeObject}
         onSelect={setSelectedIds}
-        onTextChange={(id, text) => updateBoard({ type: 'object/textChanged', id, text })}
+        onTextChange={(id, text) => updateBoard({ type: 'object/textChanged', id, text }, `text:${id}`)}
+        onTextEditEnd={closeHistoryGroup}
+        onRegisterCancel={registerCanvasCancel}
         onViewportChange={setViewport}
         selectedIds={selectedIds}
         viewport={viewport}
@@ -236,27 +493,74 @@ export default function App() {
             id="board-title"
             maxLength={80}
             onBlur={() => {
-              if (!board.title.trim()) updateBoard({ type: 'board/titleChanged', title: 'Untitled board' })
+              closeHistoryGroup()
+              if (!board.title.trim()) setTitle('Untitled board')
             }}
-            onChange={(event) => updateBoard({ type: 'board/titleChanged', title: event.target.value })}
+            onChange={(event) => setTitle(event.target.value)}
             value={board.title}
           />
+          <span aria-hidden="true" className="h-5 w-px bg-line" />
+          <button
+            aria-label="Undo"
+            className="control-button"
+            disabled={history.past.length === 0}
+            onClick={undo}
+            title="Undo"
+            type="button"
+          >
+            <Icon name="undo" className="h-4 w-4" />
+          </button>
+          <button
+            aria-label="Redo"
+            className="control-button"
+            disabled={history.future.length === 0}
+            onClick={redo}
+            title="Redo"
+            type="button"
+          >
+            <Icon name="redo" className="h-4 w-4" />
+          </button>
         </div>
 
         <div aria-live="polite" className="pointer-events-auto mt-1 flex min-h-9 items-center gap-1.5 rounded-xl border border-line/80 bg-panel/90 px-2.5 text-[11px] font-medium text-muted shadow-sm backdrop-blur">
           <Icon
-            className={`h-3.5 w-3.5 ${storageError ? 'text-amber-700' : hasSaved ? 'text-emerald-700' : 'text-muted'}`}
-            name={storageError ? 'warning' : hasSaved ? 'check' : 'sticky'}
+            className={`h-3.5 w-3.5 ${saveStatus === 'error' ? 'text-amber-700' : saveStatus === 'saved' ? 'text-emerald-700' : 'text-muted'}`}
+            name={saveStatus === 'error' ? 'warning' : saveStatus === 'saved' ? 'check' : 'sticky'}
           />
-          <span>{storageError ? 'Not saved locally' : hasSaved ? 'Saved on this device' : 'Local board'}</span>
+          <span>
+            {saveStatus === 'loading' ? 'Loading board' : saveStatus === 'saving' ? 'Saving' : saveStatus === 'saved' ? 'Saved on this device' : saveStatus === 'error' ? 'Not saved locally' : 'Local board'}
+          </span>
         </div>
       </header>
 
       <BoardToolbar activeTool={activeTool} onChange={setActiveTool} />
       {selectedObject && (
-        <ObjectStyleToolbar object={selectedObject} onChange={applyStyle} />
+        <ObjectStyleToolbar
+          object={selectedObject}
+          onChange={applyStyle}
+          onCloseGroup={closeHistoryGroup}
+          onCopy={copySelection}
+          onDelete={deleteSelection}
+          onDuplicate={duplicateSelection}
+          onLayerChange={changeSelectionLayer}
+        />
       )}
-      <ZoomControls onChange={setViewport} viewport={viewport} />
+      {selectedIds.length > 1 && (
+        <SelectionActions
+          onCopy={copySelection}
+          onDelete={deleteSelection}
+          onDuplicate={duplicateSelection}
+          onLayerChange={changeSelectionLayer}
+        />
+      )}
+      <ZoomControls
+        hasObjects={board.objects.length > 0}
+        hasSelection={selectedIds.length > 0}
+        onChange={setViewport}
+        onFitAll={fitAllObjects}
+        onFitSelection={fitSelectedObjects}
+        viewport={viewport}
+      />
 
       {needsRecovery && (
         <div
@@ -291,9 +595,22 @@ export default function App() {
 interface ObjectStyleToolbarProps {
   object: CanvasObject
   onChange: (style: ObjectStylePatch) => void
+  onCloseGroup: () => void
+  onCopy: () => void
+  onDuplicate: () => void
+  onDelete: () => void
+  onLayerChange: (direction: 'forward' | 'backward') => void
 }
 
-function ObjectStyleToolbar({ object, onChange }: ObjectStyleToolbarProps) {
+function ObjectStyleToolbar({
+  object,
+  onChange,
+  onCloseGroup,
+  onCopy,
+  onDuplicate,
+  onDelete,
+  onLayerChange,
+}: ObjectStyleToolbarProps) {
   const hasFill = object.type !== 'connector' && object.type !== 'text'
   const hasText = object.type !== 'connector'
   const currentFill = object.type === 'connector' || object.type === 'text' ? undefined : object.fill
@@ -346,6 +663,8 @@ function ObjectStyleToolbar({ object, onChange }: ObjectStyleToolbarProps) {
             max={6}
             min={1}
             onChange={(event) => onChange({ strokeWidth: Number(event.target.value) })}
+            onKeyUp={onCloseGroup}
+            onPointerUp={onCloseGroup}
             title={object.type === 'connector' ? 'Line width' : 'Border width'}
             type="range"
             value={borderWidth}
@@ -408,6 +727,72 @@ function ObjectStyleToolbar({ object, onChange }: ObjectStyleToolbarProps) {
           </button>
         </>
       )}
+      <span aria-hidden="true" className="h-6 w-px bg-line" />
+      <ObjectActions
+        onCopy={onCopy}
+        onDelete={onDelete}
+        onDuplicate={onDuplicate}
+        onLayerChange={onLayerChange}
+      />
     </section>
   )
+}
+
+interface ObjectActionsProps {
+  onCopy: () => void
+  onDuplicate: () => void
+  onDelete: () => void
+  onLayerChange: (direction: 'forward' | 'backward') => void
+}
+
+function ObjectActions({
+  onCopy,
+  onDuplicate,
+  onDelete,
+  onLayerChange,
+}: ObjectActionsProps) {
+  return (
+    <div aria-label="Object actions" className="flex items-center gap-0.5" role="group">
+      <button aria-label="Copy" className="control-button" onClick={onCopy} title="Copy" type="button">
+        <Icon name="copy" className="h-4 w-4" />
+      </button>
+      <button aria-label="Duplicate" className="control-button" onClick={onDuplicate} title="Duplicate" type="button">
+        <Icon name="duplicate" className="h-4 w-4" />
+      </button>
+      <button aria-label="Bring forward" className="control-button" onClick={() => onLayerChange('forward')} title="Bring forward" type="button">
+        <Icon name="forward" className="h-4 w-4" />
+      </button>
+      <button aria-label="Send backward" className="control-button" onClick={() => onLayerChange('backward')} title="Send backward" type="button">
+        <Icon name="backward" className="h-4 w-4" />
+      </button>
+      <button aria-label="Delete" className="control-button text-rose-700 hover:bg-rose-50" onClick={onDelete} title="Delete" type="button">
+        <Icon name="delete" className="h-4 w-4" />
+      </button>
+    </div>
+  )
+}
+
+type SelectionActionsProps = ObjectActionsProps
+
+function SelectionActions(props: SelectionActionsProps) {
+  return (
+    <section
+      aria-label="Selection actions"
+      className="absolute left-1/2 top-[5.25rem] z-20 flex -translate-x-1/2 items-center gap-1 rounded-xl border border-line bg-panel/95 px-2 py-1.5 shadow-toolbar backdrop-blur"
+    >
+      <span className="px-2 text-xs font-medium text-muted">Multiple selected</span>
+      <span aria-hidden="true" className="h-6 w-px bg-line" />
+      <ObjectActions {...props} />
+    </section>
+  )
+}
+
+function combinedBounds(objects: CanvasObject[], allObjects: CanvasObject[]): Bounds | null {
+  if (objects.length === 0) return null
+  const bounds = objects.map((object) => getObjectBounds(object, allObjects))
+  const left = Math.min(...bounds.map((bound) => bound.x))
+  const top = Math.min(...bounds.map((bound) => bound.y))
+  const right = Math.max(...bounds.map((bound) => bound.x + bound.w))
+  const bottom = Math.max(...bounds.map((bound) => bound.y + bound.h))
+  return { x: left, y: top, w: right - left, h: bottom - top }
 }

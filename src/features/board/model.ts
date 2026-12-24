@@ -115,6 +115,9 @@ export type BoardAction =
   | { type: 'board/titleChanged'; title: string }
   | { type: 'board/reset' }
   | { type: 'object/added'; object: CanvasObject }
+  | { type: 'objects/added'; objects: CanvasObject[] }
+  | { type: 'objects/deleted'; ids: string[] }
+  | { type: 'objects/layerChanged'; ids: string[]; direction: 'forward' | 'backward' }
   | { type: 'object/textChanged'; id: string; text: string }
   | { type: 'object/geometryChanged'; id: string; x: number; y: number; w: number; h: number }
   | { type: 'object/styleChanged'; id: string; style: ObjectStylePatch }
@@ -241,6 +244,103 @@ function reconcileMembersOfFrame(board: BoardState): BoardState {
   }
 }
 
+function addObjects(
+  board: BoardState,
+  objects: CanvasObject[],
+  reconcileExisting = false,
+): BoardState {
+  const next = { ...board, objects: [...board.objects, ...objects] }
+  if (reconcileExisting && objects.some((object) => object.type === 'frame')) {
+    return reconcileMembersOfFrame(next)
+  }
+
+  const addedIds = new Set(objects.map((object) => object.id))
+  return {
+    ...next,
+    objects: next.objects.map((object) =>
+      object.type !== 'frame' && addedIds.has(object.id)
+        ? withFrameMembership(next, object)
+        : object,
+    ),
+  }
+}
+
+function deleteObjects(board: BoardState, ids: string[]): BoardState {
+  const deletedIds = new Set(ids)
+  if (deletedIds.size === 0) return board
+  const deletedFrameIds = new Set(
+    board.objects
+      .filter((object) => object.type === 'frame' && deletedIds.has(object.id))
+      .map((object) => object.id),
+  )
+
+  const survivors = board.objects
+    .filter((object) => !deletedIds.has(object.id))
+    .map((object) => {
+      if (object.type !== 'connector') return object
+      const start = object.start.kind === 'bound' && deletedIds.has(object.start.targetId)
+        ? getConnectorEndpointPoint(object.start, board.objects)
+        : null
+      const end = object.end.kind === 'bound' && deletedIds.has(object.end.targetId)
+        ? getConnectorEndpointPoint(object.end, board.objects)
+        : null
+      if (!start && !end) return object
+      return {
+        ...object,
+        start: start ? { kind: 'free' as const, ...start } : object.start,
+        end: end ? { kind: 'free' as const, ...end } : object.end,
+      }
+    })
+
+  const next = { ...board, objects: survivors }
+  if (deletedFrameIds.size === 0) return next
+  return {
+    ...next,
+    objects: next.objects.map((object) =>
+      object.type !== 'frame' && object.frameId && deletedFrameIds.has(object.frameId)
+        ? withFrameMembership(next, object)
+        : object,
+    ),
+  }
+}
+
+function changeLayerOrder(
+  board: BoardState,
+  ids: string[],
+  direction: 'forward' | 'backward',
+): BoardState {
+  const selectedIds = new Set(ids)
+  const frames = board.objects.filter((object) => object.type === 'frame')
+  const content = board.objects.filter((object) => object.type !== 'frame')
+
+  const moveWithinLayer = <T extends CanvasObject>(objects: T[]): T[] => {
+    const reordered = [...objects]
+    if (direction === 'forward') {
+      for (let index = reordered.length - 2; index >= 0; index -= 1) {
+        if (selectedIds.has(reordered[index]!.id) && !selectedIds.has(reordered[index + 1]!.id)) {
+          ;[reordered[index], reordered[index + 1]] = [reordered[index + 1]!, reordered[index]!]
+        }
+      }
+    } else {
+      for (let index = 1; index < reordered.length; index += 1) {
+        if (selectedIds.has(reordered[index]!.id) && !selectedIds.has(reordered[index - 1]!.id)) {
+          ;[reordered[index - 1], reordered[index]] = [reordered[index]!, reordered[index - 1]!]
+        }
+      }
+    }
+    return reordered
+  }
+
+  const reorderedFrames = moveWithinLayer(frames)
+  const reorderedContent = moveWithinLayer(content)
+  const unchanged = [frames, content].every((layer, layerIndex) => {
+    const reordered = layerIndex === 0 ? reorderedFrames : reorderedContent
+    return layer.every((object, index) => object.id === reordered[index]?.id)
+  })
+  if (unchanged) return board
+  return { ...board, objects: [...reorderedFrames, ...reorderedContent] }
+}
+
 function applyStyle(object: CanvasObject, style: ObjectStylePatch): CanvasObject {
   switch (object.type) {
     case 'sticky':
@@ -286,15 +386,14 @@ export function boardReducer(state: BoardState, action: BoardAction): BoardState
     case 'board/reset':
       return createInitialBoard()
     case 'object/added': {
-      const next = { ...state, objects: [...state.objects, action.object] }
-      if (action.object.type === 'frame') return reconcileMembersOfFrame(next)
-      return {
-        ...next,
-        objects: next.objects.map((object) =>
-          object.id === action.object.id ? withFrameMembership(next, object) : object,
-        ),
-      }
+      return addObjects(state, [action.object], true)
     }
+    case 'objects/added':
+      return addObjects(state, action.objects)
+    case 'objects/deleted':
+      return deleteObjects(state, action.ids)
+    case 'objects/layerChanged':
+      return changeLayerOrder(state, action.ids, action.direction)
     case 'object/textChanged':
       return {
         ...state,

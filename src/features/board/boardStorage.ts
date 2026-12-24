@@ -7,9 +7,13 @@ import {
 
 const STORAGE_KEY = 'mirro.board.v2'
 const LEGACY_STORAGE_KEY = 'mirro.board.v1'
+const DATABASE_NAME = 'mirro-local'
+const DATABASE_VERSION = 1
+const OBJECT_STORE_NAME = 'boards'
+const CURRENT_BOARD_KEY = 'current'
 
 interface StoredBoard {
-  version: 2
+  version: 3
   board: BoardState
 }
 
@@ -233,7 +237,7 @@ function loadFailure(message: string, hasStoredBoard: boolean): BoardLoadResult 
   }
 }
 
-export function loadBoard(): BoardLoadResult {
+function loadLocalBoard(): BoardLoadResult | null {
   let current: string | null
   let legacy: string | null
   try {
@@ -247,6 +251,8 @@ export function loadBoard(): BoardLoadResult {
       hasStoredBoard: false,
     }
   }
+
+  if (current === null && legacy === null) return null
 
   if (current !== null) {
     try {
@@ -278,7 +284,7 @@ export function loadBoard(): BoardLoadResult {
     return {
       board,
       error: null,
-      storageError: saveBoard(board),
+      storageError: null,
       hasStoredBoard: true,
     }
   } catch (error) {
@@ -286,22 +292,150 @@ export function loadBoard(): BoardLoadResult {
   }
 }
 
-export function saveBoard(board: BoardState): string | null {
+function openDatabase(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    let settled = false
+    let request: IDBOpenDBRequest
+    try {
+      request = window.indexedDB.open(DATABASE_NAME, DATABASE_VERSION)
+    } catch (error) {
+      reject(new Error(`IndexedDB is unavailable: ${describeError(error)}`))
+      return
+    }
+
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains(OBJECT_STORE_NAME)) {
+        request.result.createObjectStore(OBJECT_STORE_NAME)
+      }
+    }
+    request.onsuccess = () => {
+      if (settled) {
+        request.result.close()
+        return
+      }
+      settled = true
+      request.result.onversionchange = () => request.result.close()
+      resolve(request.result)
+    }
+    request.onerror = () => {
+      if (settled) return
+      settled = true
+      reject(new Error(`IndexedDB could not be opened: ${describeError(request.error)}`))
+    }
+    request.onblocked = () => {
+      if (settled) return
+      settled = true
+      reject(new Error('IndexedDB upgrade is blocked by another open Mirro tab.'))
+    }
+  })
+}
+
+function readStoredBoard(database: IDBDatabase): Promise<unknown | undefined> {
+  return new Promise((resolve, reject) => {
+    const transaction = database.transaction(OBJECT_STORE_NAME, 'readonly')
+    const request = transaction.objectStore(OBJECT_STORE_NAME).get(CURRENT_BOARD_KEY)
+    request.onsuccess = () => resolve(request.result as unknown | undefined)
+    request.onerror = () => reject(new Error(`IndexedDB read failed: ${describeError(request.error)}`))
+    transaction.onabort = () => reject(new Error(`IndexedDB read failed: ${describeError(transaction.error)}`))
+  })
+}
+
+function writeStoredBoard(database: IDBDatabase, board: BoardState): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const transaction = database.transaction(OBJECT_STORE_NAME, 'readwrite')
+    transaction.objectStore(OBJECT_STORE_NAME).put({ version: 3, board } satisfies StoredBoard, CURRENT_BOARD_KEY)
+    transaction.oncomplete = () => resolve()
+    transaction.onerror = () => reject(new Error(`IndexedDB write failed: ${describeError(transaction.error)}`))
+    transaction.onabort = () => reject(new Error(`IndexedDB write failed: ${describeError(transaction.error)}`))
+  })
+}
+
+function removeLegacyData(): void {
+  window.localStorage.removeItem(STORAGE_KEY)
+  window.localStorage.removeItem(LEGACY_STORAGE_KEY)
+}
+
+export async function loadBoard(): Promise<BoardLoadResult> {
+  let database: IDBDatabase | undefined
   try {
-    const stored: StoredBoard = { version: 2, board }
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(stored))
-    return null
+    database = await openDatabase()
+    const stored = await readStoredBoard(database)
+    if (stored !== undefined) {
+      if (!isRecord(stored) || stored.version !== 3 || !isBoardState(stored.board)) {
+        return loadFailure('The saved board data has an unsupported or invalid format.', true)
+      }
+      return { board: stored.board, error: null, storageError: null, hasStoredBoard: true }
+    }
+
+    const legacy = loadLocalBoard()
+    if (!legacy) {
+      return { board: createInitialBoard(), error: null, storageError: null, hasStoredBoard: false }
+    }
+    if (legacy.error || !legacy.hasStoredBoard) return legacy
+
+    try {
+      await writeStoredBoard(database, legacy.board)
+      try {
+        removeLegacyData()
+      } catch (error) {
+        return {
+          ...legacy,
+          storageError: `Board was migrated, but the old browser copy could not be removed: ${describeError(error)}`,
+        }
+      }
+      return legacy
+    } catch (error) {
+      return {
+        ...legacy,
+        storageError: `Board is loaded, but could not be migrated to IndexedDB: ${describeError(error)}`,
+      }
+    }
   } catch (error) {
-    return `Changes are not saved on this device: ${describeError(error)}`
+    const legacy = loadLocalBoard()
+    if (legacy?.hasStoredBoard || legacy?.error) {
+      return {
+        ...legacy,
+        storageError: legacy.storageError ?? `IndexedDB is unavailable: ${describeError(error)}`,
+      }
+    }
+    return {
+      board: legacy?.board ?? createInitialBoard(),
+      error: null,
+      storageError: `IndexedDB is unavailable: ${describeError(error)}`,
+      hasStoredBoard: false,
+    }
+  } finally {
+    database?.close()
   }
 }
 
-export function clearSavedBoard(): string | null {
+export async function saveBoard(board: BoardState): Promise<void> {
+  let database: IDBDatabase | undefined
   try {
-    window.localStorage.removeItem(STORAGE_KEY)
-    window.localStorage.removeItem(LEGACY_STORAGE_KEY)
-    return null
+    database = await openDatabase()
+    await writeStoredBoard(database, board)
   } catch (error) {
-    return `Saved board data could not be replaced: ${describeError(error)}`
+    throw new Error(`Changes are not saved on this device: ${describeError(error)}`)
+  } finally {
+    database?.close()
+  }
+}
+
+export async function clearSavedBoard(): Promise<void> {
+  let database: IDBDatabase | undefined
+  try {
+    database = await openDatabase()
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database!.transaction(OBJECT_STORE_NAME, 'readwrite')
+      transaction.objectStore(OBJECT_STORE_NAME).delete(CURRENT_BOARD_KEY)
+      transaction.oncomplete = () => resolve()
+      transaction.onerror = () => reject(new Error(`IndexedDB clear failed: ${describeError(transaction.error)}`))
+      transaction.onabort = () => reject(new Error(`IndexedDB clear failed: ${describeError(transaction.error)}`))
+    })
+    removeLegacyData()
+  } catch (error) {
+    throw new Error(`Saved board data could not be replaced: ${describeError(error)}`)
+  } finally {
+    database?.close()
   }
 }
