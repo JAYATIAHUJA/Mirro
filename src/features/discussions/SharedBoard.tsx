@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { api, ApiError, type Board, type User } from './api'
 import { DiscussionBoard } from './DiscussionBoard'
 import './discussions.css'
@@ -8,6 +8,8 @@ type Workspace = { id: string; name: string; role: 'owner' | 'member' }
 
 export default function SharedBoard() {
   const { boardId } = useParams()
+  const { hash } = useLocation()
+  const sharedToken = new URLSearchParams(hash.slice(1)).get('share')
   const [user, setUser] = useState<User | null>()
   const [error, setError] = useState('')
   useEffect(() => {
@@ -27,8 +29,28 @@ export default function SharedBoard() {
     {error && <p role="alert">{error}</p>}
     {user === undefined && !error && <p role="status">Checking your session…</p>}
     {user === null && <SignIn onLogin={setUser} />}
+    {user && sharedToken && <RedeemShare token={sharedToken} />}
     {user && <SharedList user={user} onLogout={() => setUser(null)} />}
   </main>
+}
+
+function RedeemShare({ token }: { token: string }) {
+  const navigate = useNavigate()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  return <section className="shared-card">
+    <h2>Join a shared board</h2>
+    <p>Continue to accept board access for the account you are signed in to.</p>
+    {error && <p role="alert">{error}</p>}
+    <button type="button" className="editor-primary" disabled={busy} onClick={() => {
+      setBusy(true)
+      setError('')
+      void api<{ board_id: string }>('/shares/redeem', 'POST', { token })
+        .then(({ board_id }) => navigate(`/shared/${board_id}`, { replace: true }))
+        .catch(reason => setError(reason.status === 404 ? 'This link has expired, was revoked, or belongs to another account.' : reason.message))
+        .finally(() => setBusy(false))
+    }}>Join board</button>
+  </section>
 }
 
 function SignIn({ onLogin }: { onLogin: (user: User) => void }) {
@@ -87,6 +109,7 @@ function SharedList({ user, onLogout }: { user: User; onLogout: () => void }) {
   const [workspace, selectWorkspace] = useState('')
   return <section>
     <p>{user.email} <button className="editor-secondary" onClick={() => void api('/auth/logout', 'POST').then(onLogout).catch(reason => setError(reason.message))}>Sign out</button></p>
+    <details><summary>Account ID for invitations</summary><code>{user.id}</code></details>
     {error && <p role="alert">{error}</p>}
     {workspaces.map(group => <section className="shared-card" key={group.id}>
       <h2>{group.name}</h2>

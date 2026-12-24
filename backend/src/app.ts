@@ -5,6 +5,7 @@ import { authRoutes } from './auth/routes.ts'
 import { boardRoutes } from './boards/routes.ts'
 import { canvasRoutes } from './boards/canvas-routes.ts'
 import { discussionRoutes } from './discussions/routes.ts'
+import { sharingRoutes } from './boards/sharing.ts'
 
 export function createApp(db: Pool, origin: string, options: Pick<FastifyServerOptions, 'logger' | 'trustProxy'> = {}) {
   const app = Fastify({
@@ -26,5 +27,6 @@ export function createApp(db: Pool, origin: string, options: Pick<FastifyServerO
   app.register(boardRoutes, { prefix: '/api', db, origin })
   app.register(canvasRoutes, { prefix: '/api', db, origin })
   app.register(discussionRoutes, { prefix: '/api', db, origin })
+  app.register(sharingRoutes, { prefix: '/api', db, origin })
   return app
 }

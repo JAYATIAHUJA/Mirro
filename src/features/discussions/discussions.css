@@ -4,7 +4,8 @@
 .shared-home a, .discussion-header a { color: #5342a5; text-decoration: underline; text-underline-offset: 3px; }
 .shared-form, .discussion-composer { display: grid; gap: .65rem; }
 .shared-form label, .discussion-composer label { display: grid; gap: .3rem; font-size: .85rem; font-weight: 600; }
-.shared-form input, .shared-form select, .discussion-composer textarea, .discussion-composer select {
+.shared-form input, .shared-form select, .discussion-composer textarea, .discussion-composer select,
+.discussion-composer input, .discussion-share-url input {
   width: 100%; border: 1px solid #dad5e5; border-radius: .5rem; background: white; padding: .55rem .65rem;
   color: #29243d; font: inherit; font-weight: 400;
 }
@@ -16,7 +17,7 @@
 .discussion-header { display: flex; align-items: center; gap: .8rem; padding: .65rem 1rem; background: #fff; border-bottom: 1px solid #e2deec; }
 .discussion-header h1 { font-size: 1.05rem; margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .discussion-header a, .discussion-sync { font-size: .78rem; }
-.discussion-header > button { margin-inline-start: auto; }
+.discussion-header > button:first-of-type { margin-inline-start: auto; }
 .discussion-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(16rem, 21rem); min-height: 0; }
 .discussion-canvas { position: relative; min-height: 0; overflow: hidden; }
 .discussion-tools { position: absolute; top: .65rem; left: .65rem; display: flex; gap: .3rem; z-index: 1; }

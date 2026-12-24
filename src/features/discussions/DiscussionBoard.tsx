@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { BoardCanvas } from '../board/BoardCanvas'
+import { BoardSharing } from './BoardSharing'
 import { fitBounds, screenToWorld, type Viewport } from '../board/coordinates'
 import { getObjectBounds } from '../board/geometry'
 import { api, older, type Board, type Detail, type Inbox, type Member, type Notice, type Thread, type Threads, type User } from './api'
@@ -44,7 +45,7 @@ function WorkspaceBoard({ initialBoard, user }: { initialBoard: Board; user: Use
   const [selection, setSelection] = useState<string[]>([])
   const [tool, setTool] = useState<'select' | 'hand'>('select')
   const [viewport, setViewport] = useState<Viewport>({ x: 80, y: 70, scale: 1 })
-  const [tab, setTab] = useState<'discussion' | 'inbox'>('discussion')
+  const [tab, setTab] = useState<'discussion' | 'inbox' | 'sharing'>('discussion')
   const [revision, invalidate] = useState(0)
   const [inboxRevision, invalidateInbox] = useState(0)
   const [error, setError] = useState('')
@@ -168,6 +169,8 @@ function WorkspaceBoard({ initialBoard, user }: { initialBoard: Board; user: Use
       <button type="button" className={buttons} onClick={() => setTab(tab === 'inbox' ? 'discussion' : 'inbox')}>
         Inbox{inbox.unread_count > 0 ? ` (${inbox.unread_count})` : ''}
       </button>
+      {board.role === 'owner' && <button type="button" className={buttons}
+        onClick={() => setTab(tab === 'sharing' ? 'discussion' : 'sharing')}>Share</button>}
     </header>
     <div className="discussion-layout">
       <div className="discussion-canvas" ref={canvas}>
@@ -197,9 +200,9 @@ function WorkspaceBoard({ initialBoard, user }: { initialBoard: Board; user: Use
             onClick={() => openThread(item.id)}>{index + 1}</button>)
         })}
       </div>
-      <aside className="discussion-panel" aria-label={tab === 'inbox' ? 'Notification inbox' : 'Board discussions'}>
+      <aside className="discussion-panel" aria-label={tab === 'inbox' ? 'Notification inbox' : tab === 'sharing' ? 'Board sharing' : 'Board discussions'}>
         {error && <p role="alert" className="discussion-error">{error} <button type="button" onClick={() => setError('')}>Dismiss</button></p>}
-        {tab === 'inbox' ? <>
+        {tab === 'sharing' && board.role === 'owner' ? <BoardSharing boardId={board.id} /> : tab === 'inbox' ? <>
           <h2>Inbox</h2>
           {!inbox.notifications.length && <p>No notifications yet.</p>}
           {inbox.notifications.map(notice => <Link className="discussion-item" key={noticeKey(notice)}

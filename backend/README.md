@@ -1,6 +1,6 @@
 # Mirro backend
 
-This Fastify/TypeScript package serves authentication, workspace and board metadata, a persistent shared canvas, and board discussions. Use **Shared boards** in the editor to open the server-backed view. Existing local boards remain separate.
+This Fastify/TypeScript package serves authentication, workspace and board metadata, a persistent shared canvas, and board discussions. Use **Shared boards** in the Mirro workspace to open the server-backed view. Existing local boards remain separate.
 
 ## Run
 
@@ -62,7 +62,22 @@ REST and Hocuspocus share a Yjs document with an `objects` map of object IDs to 
 
 WebSocket connections recheck current membership and session expiry when handling incoming messages and before sending document data. Role changes apply without trusting the original handshake for writes. A revoked client can retain a copy of data it already received. Browser cookie sessions do not expose bearer credentials to JavaScript; outside the gated evaluation route, no browser REST bearer issuance flow is provided in this stage.
 
-Run one backend process for live rooms. The current implementation reconstructs staged state per operation and rechecks outbound authorization in PostgreSQL; it has not been load-tested on large boards. The shared discussion canvas supports selection, pan, zoom, and adding a note for owners and editors. It does not yet expose the full local editor toolset or migrate local boards. Live multi-process fan-out and invitation links are not included.
+Run one backend process for live rooms. The current implementation reconstructs staged state per operation and rechecks outbound authorization in PostgreSQL; it has not been load-tested on large boards. The shared discussion canvas supports selection, pan, zoom, and adding a note for owners and editors. It does not yet expose the full local editor toolset or migrate local boards. Live multi-process fan-out is not included.
+
+## Invitations and share links
+
+Run migration `005_sharing`. In a shared board, the owner can open **Share**, choose a role and expiry, and copy a one-time invitation or reusable link. An invitation targets an existing account ID, not an email address. Recipients can find their account ID on the Shared boards page. Mirro does not send invitation email or verify an address in this flow.
+
+| Route | Behavior |
+| --- | --- |
+| `GET /api/boards/:boardId/shares` | Owner only. Returns up to 100 shares, with active shares first. No token or digest is returned. |
+| `POST /api/boards/:boardId/shares` | Owner only. Accepts `kind` (`invitation` or `link`), `role` (`editor`, `commenter`, or `viewer`), optional `expires_in_hours` (1–168, default 24), and `recipient_id` for invitations only. Returns `201` with `share` metadata and the URL. |
+| `DELETE /api/boards/:boardId/shares/:shareId` | Owner only. Revokes the share, returning `204` on repeat revocation too. |
+| `POST /api/shares/redeem` | Signed-in user, matching origin, body `{ "token": "..." }`. Returns the board ID and effective role. A missing, expired, revoked, used, or wrong-account share returns `404`. |
+
+The URL carries its random token in a fragment, so opening it does not send the token in the HTTP request. The join form submits the token only after sign-in and confirmation. PostgreSQL stores a digest, and the owner cannot retrieve the URL later. Treat reusable links as credentials and share them privately.
+
+Redemption grants only the addressed board. It adds workspace membership if needed, but membership does not expose other boards. Existing roles are unchanged. The grant and single-use consumption happen in one transaction under the board lock. Revoking a share stops future redemption, not access it already granted; remove the applicable board grant or workspace membership to revoke existing access.
 
 ## Discussions and notifications
 
@@ -91,4 +106,4 @@ For local development, run the backend with `MIRRO_ORIGIN` set to the exact Vite
 
 ## Verify
 
-Run `npm run typecheck` and `npm test`. Tests reuse the durability experiment's temporary PostgreSQL launcher and never touch the existing PostgreSQL service. Set `MIRRO_PG_BIN` to the absolute directory containing `initdb`, `pg_ctl`, and `postgres`. In addition to auth and grant tests, the canvas suite checks live authorization and recovery. Discussion tests cover role and tenant isolation, concurrent replies, mention validation, unread persistence, rollback on notification failure, deleted-object handling, and pagination.
+Run `npm run typecheck` and `npm test`. Tests reuse the durability experiment's temporary PostgreSQL launcher and never touch the existing PostgreSQL service. Set `MIRRO_PG_BIN` to the absolute directory containing `initdb`, `pg_ctl`, and `postgres`. Suites cover authentication, tenant isolation, realtime canvas authorization and recovery, discussion transactions and event delivery, and share authorization, concurrent redemption, expiry and rollback.
