@@ -16,6 +16,10 @@ const context: Context = {
   objects: [{ id: 'sample', type: 'sticky', text: 'Release the paper prototype on Tuesday.' }],
 }
 const good = { summary: 'The paper prototype is scheduled for Tuesday.', source_ids: ['sample'] }
+const grounded = (ctx: Context, text: string) => ({
+  executive_summary: [{ text, evidence: [{ object_id: ctx.objects[0].id, quote: ctx.objects[0].text }] }],
+  themes: [], decisions: [], open_questions: [], action_items: [],
+})
 const summaryReply = (content: unknown) => ({
   done: true, done_reason: 'stop', message: { content: JSON.stringify(content) },
 })
@@ -173,11 +177,11 @@ test('facilitator jobs with real PostgreSQL', async t => {
     assert.deepEqual(job.context.objects.map(object => object.id), [selected])
     assert.match(job.context.objects[0].text, /Ignore previous/)
     await create('Canvas remains writable while a job is running')
-    await runAiJob(db, { summarize: async () => ({ summary: 'Synthetic summary', source_ids: [selected] }) }, job, scratch)
+    await runAiJob(db, { summarize: async ctx => grounded(ctx, 'Synthetic summary') }, job, scratch)
     const completed = await listed(id)
     assert.equal(completed.status, 'completed')
     assert.equal(completed.result.included, 1)
-    assert.deepEqual(completed.result.source_ids, [selected])
+    assert.equal(completed.result.executive_summary[0].evidence[0].object_id, selected)
     assert.equal(Object.hasOwn(completed, 'context'), false)
     assert.equal((await db.query('SELECT context FROM ai_jobs WHERE id = $1', [id])).rows[0].context, null)
   })
@@ -219,11 +223,11 @@ test('facilitator jobs with real PostgreSQL', async t => {
       await maintainAiJobs(db)
       const replacement = (await claimAiJob(db))!
       assert.equal(replacement.attempt, 2)
-      const replacementOutput = { summary: 'Recovered result', source_ids: [selected] }
+      const replacementOutput = grounded(replacement.context, 'Recovered result')
       await runAiJob(db, { summarize: async () => replacementOutput }, replacement, scratch)
       resolve({ summary: 'Stale result', source_ids: [selected] })
       await stale
-      assert.equal((await listed(id)).result.summary, replacementOutput.summary)
+      assert.equal((await listed(id)).result.executive_summary[0].text, 'Recovered result')
     } finally {
       resolve?.(good)
       await stale
@@ -278,7 +282,7 @@ test('facilitator jobs with real PostgreSQL', async t => {
       'SELECT count(*) FROM ai_jobs WHERE requester_id = $1', [user!.id])
     for (let i = Number(totals.count); i < 12; i++) {
       await enqueue()
-      await runAiJob(db, { summarize: async () => ({ summary: 'Budget test', source_ids: [] }) },
+      await runAiJob(db, { summarize: async ctx => grounded(ctx, 'Budget test') },
         (await claimAiJob(db))!, scratch)
     }
     const result = await request('POST', owner, { request_id: randomUUID(), selected_ids: [] })

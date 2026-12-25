@@ -11,10 +11,21 @@ type Job = {
   attempt: number
   selected_ids: string[]
   result: { summary: string; source_ids: string[]; included: number; omitted: number; shortened: number }
+    | Brief
     | { themes: { label: string; note_ids: string[] }[] }
     | { title: string; nodes: { id: string; label: string }[]; edges: { from: string; to: string; label: string }[] } | null
   error_code: string | null
 }
+type Citation = { object_id: string; quote: string }
+type Claim = { text: string; evidence: Citation[]; owner?: string | null; deadline?: string | null }
+type Brief = {
+  executive_summary: Claim[]; themes: Claim[]; decisions: Claim[]; open_questions: Claim[]; action_items: Claim[]
+  included: number; omitted: number; shortened: number
+}
+const briefSections = [
+  ['executive_summary', 'Executive summary'], ['themes', 'Discussion themes'], ['decisions', 'Recorded decisions'],
+  ['open_questions', 'Open questions and unresolved issues'], ['action_items', 'Action items'],
+] as const
 type Jobs = { enabled: boolean; jobs: Job[] }
 type Submission = { request_id: string; selected_ids: string[]; kind: Job['kind']; prompt?: string }
 const active = (job: Job) => job.status === 'queued' || job.status === 'running'
@@ -40,7 +51,7 @@ const submissionErrors: Record<string, string> = {
 }
 
 function jobStatus(job: Job) {
-  const title = job.kind === 'diagram' ? 'Diagram' : job.kind === 'cluster' ? 'Clustering' : 'Summary'
+  const title = job.kind === 'diagram' ? 'Diagram' : job.kind === 'cluster' ? 'Clustering' : 'Brief'
   switch (job.status) {
     case 'queued': return job.attempt ? 'Waiting to retry' : 'Queued'
     case 'running': return `${job.kind === 'diagram' ? 'Generating graph' : job.kind === 'cluster' ? 'Finding themes' : 'Generating summary'} (attempt ${job.attempt} of 3)`
@@ -87,9 +98,9 @@ export function AiFacilitator({ boardId, selection, stickySelection, ready, onFo
     return () => { controller.abort(); clearTimeout(timer) }
   }, [path, revision])
 
-  async function submit(kind: Job['kind']) {
+  async function submit(kind: Job['kind'], wholeBoard = false) {
     if (inFlight.current) return
-    const ids = kind === 'diagram' ? [] : [...selection].sort()
+    const ids = kind === 'diagram' || wholeBoard ? [] : [...selection].sort()
     const description = kind === 'diagram' ? prompt.trim() : undefined
     const body = lastRequest.current?.kind === kind && lastRequest.current.prompt === description
       && JSON.stringify(lastRequest.current.selected_ids) === JSON.stringify(ids)
@@ -134,28 +145,27 @@ export function AiFacilitator({ boardId, selection, stickySelection, ready, onFo
     setSubmitting(true)
     setRequestError('')
     try {
-      const diagram = job.kind === 'diagram'
-      const editPath = diagram ? `/boards/${boardId}/ai-diagrams/${job.id}/${action}` : `${path}/${job.id}/${action}`
+      const resource = job.kind === 'diagram' ? 'ai-diagrams' : job.kind === 'summary' ? 'ai-briefs' : null
+      const editPath = resource ? `/boards/${boardId}/${resource}/${job.id}/${action}` : `${path}/${job.id}/${action}`
       const result = await api<{ applied: boolean; undone: boolean; edit_revision?: number }>(
-        editPath, 'POST', diagram ? { revision: job.edit_revision } : undefined, controller.signal)
+        editPath, 'POST', resource ? { revision: job.edit_revision } : undefined, controller.signal)
       if (controller.signal.aborted) return
       setData(old => old && ({ ...old, jobs: old.jobs.map(item => item.id === job.id
         ? { ...item, applied: result.applied, undone_at: result.undone ? new Date().toISOString() : null,
           edit_revision: result.edit_revision ?? item.edit_revision } : item) }))
-      if (action !== 'undo' && !result.undone) setNotice(diagram ? 'Diagram added to the shared canvas. Use Show diagram to find it.'
-        : 'Themes added to the shared canvas. Use Show frame to find them.')
+      if (action !== 'undo' && !result.undone) setNotice('Added to the shared canvas.')
       else setNotice('')
       refresh(n => n + 1)
     } catch (error) {
       if (!controller.signal.aborted) {
         if (error instanceof ApiError && error.status === 409) refresh(n => n + 1)
         setRequestError(error instanceof ApiError && error.status === 409
-        ? job.kind === 'diagram' ? 'The diagram or its history changed. This action would conflict with another edit.'
+        ? error.code === 'stale_sources' ? 'Cited source text changed or was deleted. Generate a new brief before inserting it.'
+          : job.kind !== 'cluster' ? 'The generated content or its history changed. This action would conflict with another edit.'
           : action === 'apply' ? 'The selected notes changed or were deleted. Run clustering again.'
           : 'The grouped layout changed. Undo would overwrite another edit.'
         : error instanceof ApiError && error.status === 422
-          ? job.kind === 'diagram' ? 'There is no room for this diagram at its intended location, or the board is full.'
-            : 'There is no room to place these frames. Try fewer or smaller notes.' : (error as Error).message)
+          ? 'There is no room to place this content, or the board is full.' : (error as Error).message)
       }
     } finally {
       if (inFlight.current === controller) inFlight.current = undefined
@@ -164,6 +174,17 @@ export function AiFacilitator({ boardId, selection, stickySelection, ready, onFo
   }
 
   const busy = !ready || submitting || Boolean(data?.jobs.some(active))
+  const focus = (id: string) => setNotice(onFocus(id) ? '' : 'That object is not on the canvas yet or was deleted.')
+  const history = (job: Job, title: string, frameId: string, applyLabel: string) => (
+    <div className="discussion-tags">
+      <button type="button" className="editor-primary discussion-button" disabled={!ready || submitting}
+        onClick={() => void edit(job, job.undone_at ? 'redo' : job.applied ? 'undo' : 'apply')}>
+        {job.undone_at ? `Redo ${title}` : job.applied ? `Undo ${title}` : applyLabel}
+      </button>
+      {job.applied && !job.undone_at && <button type="button" className="editor-secondary discussion-button"
+        onClick={() => focus(frameId)}>Show {title}</button>}
+    </div>
+  )
   return <>
     <h2>AI facilitator</h2>
     <p>Summarize the board, group sticky notes, or generate an editable diagram. Proposals are private until you apply them.</p>
@@ -177,9 +198,9 @@ export function AiFacilitator({ boardId, selection, stickySelection, ready, onFo
     {data?.enabled && <>
       <div className="discussion-tags">
         <button type="button" className="editor-primary discussion-button"
-          disabled={busy || selection.length > 16} onClick={() => void submit('summary')}>
-          {selection.length ? 'Summarize selection' : 'Summarize board'}
-        </button>
+          disabled={busy} onClick={() => void submit('summary', true)}>Summarize board</button>
+        {selection.length > 0 && <button type="button" className="editor-primary discussion-button"
+          disabled={busy || selection.length > 16} onClick={() => void submit('summary')}>Summarize selection</button>}
         <button type="button" className="editor-secondary discussion-button"
           disabled={busy || !stickySelection || selection.length < 2 || selection.length > 16} onClick={() => void submit('cluster')}>
           Cluster with AI
@@ -206,7 +227,11 @@ export function AiFacilitator({ boardId, selection, stickySelection, ready, onFo
               onClick={() => setNotice(onFocus(id) ? '' : 'That source object is no longer on the canvas.')}>Show source {index + 1}</button>)}
           </div>}
         </>}
-        {job.result && 'themes' in job.result && <>
+        {job.result && 'executive_summary' in job.result && <>
+          <BriefResult result={job.result} onFocus={focus} />
+          {history(job, 'brief', `ai-brief-${job.id}`, 'Insert brief')}
+        </>}
+        {job.result && 'themes' in job.result && !('executive_summary' in job.result) && <>
           <ul>
             {job.result.themes.map((theme, i) => <li key={theme.label}>
               <span className="ai-summary">{theme.label} ({theme.note_ids.length})</span>{' '}
@@ -233,16 +258,7 @@ export function AiFacilitator({ boardId, selection, stickySelection, ready, onFo
                 {labels.get(edge.from)} → {labels.get(edge.to)}{edge.label ? `: ${edge.label}` : ''}
               </li>)}</ul>}
             </details>
-            <div className="discussion-tags">
-              <button type="button" className="editor-primary discussion-button" disabled={!ready || submitting}
-                onClick={() => void edit(job, job.undone_at ? 'redo' : job.applied ? 'undo' : 'apply')}>
-                {job.undone_at ? 'Redo diagram' : job.applied ? 'Undo diagram' : 'Apply diagram'}
-              </button>
-              {job.applied && !job.undone_at && <button type="button" className="editor-secondary discussion-button"
-                onClick={() => setNotice(onFocus(`ai-diagram-${job.id}`) ? '' : 'The diagram frame is not on the canvas yet or was deleted.')}>
-                Show diagram
-              </button>}
-            </div>
+            {history(job, 'diagram', `ai-diagram-${job.id}`, 'Apply diagram')}
           </>
         })()}
         {job.status === 'failed' && <p>{job.error_code && Object.hasOwn(failures, job.error_code)
@@ -250,4 +266,27 @@ export function AiFacilitator({ boardId, selection, stickySelection, ready, onFo
       </div>
     </section>)}
   </>
+}
+
+function BriefResult({ result, onFocus }: { result: Brief; onFocus: (id: string) => void }) {
+  return <div className="ai-brief" aria-label="Cited meeting brief">
+    <small>AI draft · {result.included} included · {result.omitted} omitted · {result.shortened} shortened</small>
+    {(result.omitted > 0 || result.shortened > 0) && <p>This brief covers an excerpt, not all board content.</p>}
+    {briefSections.map(([key, title]) => <section className="ai-brief-section" key={key}>
+      <h3>{title}</h3>
+      {!result[key].length ? <p>None recorded in the reviewed content.</p> : <ul>{result[key].map((row, i) => <li key={i}>
+        <p className="ai-summary">{row.text}</p>
+        {(row.owner || row.deadline) && <p className="ai-brief-meta">
+          {[row.owner && `Owner: ${row.owner}`, row.deadline && `Deadline: ${row.deadline}`].filter(Boolean).join(' · ')}
+        </p>}
+        <details>
+          <summary>{row.evidence.length} {row.evidence.length === 1 ? 'source' : 'sources'}</summary>
+          {row.evidence.map((cite, index) => <blockquote key={`${cite.object_id}-${index}`}>
+            <p className="ai-summary">{cite.quote}</p>
+            <button type="button" className="editor-secondary discussion-button" onClick={() => onFocus(cite.object_id)}>Show source {index + 1}</button>
+          </blockquote>)}
+        </details>
+      </li>)}</ul>}
+    </section>)}
+  </div>
 }

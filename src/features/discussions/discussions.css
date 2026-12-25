@@ -43,6 +43,13 @@
 .ai-job { align-items: start; }
 .ai-job > div { min-width: 0; }
 .ai-summary { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ai-brief { margin-block: .6rem; }
+.ai-brief-section { padding-block: .55rem; border-top: 1px solid #ded7ee; }
+.ai-brief-section h3 { margin: 0; color: #3d2b6c; font-size: .88rem; font-weight: 650; }
+.ai-brief-section ul { margin: 0; padding-inline-start: 1rem; list-style: disc; }
+.ai-brief-section details { margin-block: .3rem; color: #554378; }
+.ai-brief-section blockquote { border-left: 2px solid #c7b9e7; margin: .4rem 0; padding-inline-start: .55rem; }
+.ai-brief-meta { color: #554378; font-size: .8rem; }
 .discussion-composer { margin-block: .7rem; }
 .discussion-composer textarea { resize: vertical; }
 .discussion-messages { display: grid; gap: .55rem; padding: 0; margin-block: .65rem; list-style: none; }
