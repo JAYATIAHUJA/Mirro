@@ -11,6 +11,7 @@ import { CanvasError, createObject, patchObject, project } from './canvas-model.
 import { canvasRole, createCanvasStore } from './canvas-store.ts'
 import { checkBrowserRequest } from '../auth/browser.ts'
 import { clusterEdit } from '../ai/cluster-edit.ts'
+import { diagramEdit } from '../ai/diagram-edit.ts'
 
 const uuid = { type: 'string', pattern: '^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$' }
 const objectId = { type: 'string', pattern: '^[a-zA-Z0-9_-]{1,128}$' }
@@ -163,6 +164,20 @@ export const canvasRoutes: FastifyPluginAsync<{ db: Pool; origin: string }> = as
       return mutate(board_id, request.cookies[sessionCookie],
         (doc, client, actor) => clusterEdit(client, doc, board_id, actor, jobId, action === 'undo'))
     })
+  }
+
+  for (const action of ['apply', 'undo', 'redo'] as const) {
+    app.post<{ Params: BoardParams & { jobId: string }; Body: { revision: number } }>(
+      `/boards/:board_id/ai-diagrams/:jobId/${action}`, {
+        onRequest: checkBrowserRequest(origin),
+        schema: { params: { type: 'object', required: ['board_id', 'jobId'], properties: { board_id: uuid, jobId: uuid } },
+          body: { type: 'object', required: ['revision'], additionalProperties: false,
+            properties: { revision: { type: 'integer', minimum: 0, maximum: 2147483646 } } } },
+      }, async request => {
+        const { board_id, jobId } = request.params
+        return mutate(board_id, request.cookies[sessionCookie],
+          (doc, client, actor) => diagramEdit(client, doc, board_id, actor, jobId, action, request.body.revision))
+      })
   }
 
   if (process.env.NODE_ENV === 'test' && process.env.MIRRO_ENABLE_EVAL === '1') {

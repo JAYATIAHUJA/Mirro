@@ -845,6 +845,11 @@ const CanvasConnector = memo(function CanvasConnector({
           strokeWidth={(selected ? connector.strokeWidth + 1 : hovered ? connector.strokeWidth + 0.5 : connector.strokeWidth) / viewportScale}
         />
       )}
+      {connector.text && (
+        <Text text={connector.text} x={(points[0] + points[2]) / 2 - 100}
+          y={(points[1] + points[3]) / 2 - 17} width={200}
+          align="center" wrap="none" ellipsis fill={connector.stroke} fontSize={14} />
+      )}
       {showHandles && (
         <>
           <Circle

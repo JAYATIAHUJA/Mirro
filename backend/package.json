@@ -2,14 +2,17 @@
   "name": "mirro-backend",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.18.0" },
+  "engines": {
+    "node": ">=22.18.0"
+  },
   "scripts": {
     "start": "node src/server.ts",
     "migrate": "node src/migrate.ts",
     "typecheck": "tsc --noEmit",
-    "test": "node --test --test-timeout=90000 test/*.check.ts"
+    "test": "node --test --test-concurrency=2 --test-timeout=90000 test/*.check.ts"
   },
   "dependencies": {
+    "@dagrejs/dagre": "3.1.5",
     "@fastify/cookie": "11.1.6",
     "@fastify/rate-limit": "11.3.1",
     "@fastify/websocket": "11.3.8",

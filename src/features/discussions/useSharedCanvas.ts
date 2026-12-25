@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { HocuspocusProvider } from '@hocuspocus/provider'
 import * as Y from 'yjs'
-import type { CanvasObject } from '../board/model'
+import type { CanvasObject, ConnectorEndpoint } from '../board/model'
+import type { Bounds } from '../board/geometry'
 
 const defaults = {
   fill: '#f6e8b6', stroke: '#a8a1b7', strokeWidth: 1, textColor: '#28272e',
@@ -39,11 +40,55 @@ export function useSharedCanvas(id: string, active = true) {
   }, [id, active])
   return {
     objects, synced, pending,
-    renameFrame(id: string, label: string) {
-      const frame = mapRef.current?.get(id)
-      const text = frame?.get('text')
-      if (frame?.get('type') !== 'frame' || !(text instanceof Y.Text) || text.toString() === label) return
-      text.doc?.transact(() => { text.delete(0, text.length); text.insert(0, label) })
+    editLabel(id: string, label: string) {
+      const text = mapRef.current?.get(id)?.get('text')
+      if (!(text instanceof Y.Text) || label.length > 20_000) return
+      const before = Array.from(text.toString()), after = Array.from(label)
+      let start = 0, end = 0
+      while (start < before.length && start < after.length && before[start] === after[start]) start++
+      while (end < before.length - start && end < after.length - start &&
+        before[before.length - 1 - end] === after[after.length - 1 - end]) end++
+      const at = before.slice(0, start).join('').length
+      text.doc?.transact(() => {
+        const count = before.slice(start, before.length - end).join('').length
+        if (count) text.delete(at, count)
+        const inserted = after.slice(start, after.length - end).join('')
+        if (inserted) text.insert(at, inserted)
+      })
+    },
+    moveObjects(ids: string[], dx: number, dy: number) {
+      const map = mapRef.current
+      if (!map || !Number.isFinite(dx) || !Number.isFinite(dy)) return
+      const clamp = (n: number) => Math.max(-1e7, Math.min(1e7, n))
+      map.doc?.transact(() => {
+        for (const id of new Set(ids)) {
+          const item = map.get(id)
+          if (!item) continue
+          if (item.get('type') === 'connector') {
+            for (const field of ['start', 'end'] as const) {
+              const end = item.get(field) as ConnectorEndpoint
+              if (end.kind === 'free') item.set(field, { kind: 'free', x: clamp(end.x + dx), y: clamp(end.y + dy) })
+            }
+          } else {
+            item.set('x', clamp(Number(item.get('x')) + dx))
+            item.set('y', clamp(Number(item.get('y')) + dy))
+          }
+        }
+      })
+    },
+    resizeObject(id: string, bounds: Bounds) {
+      const item = mapRef.current?.get(id)
+      if (!item || item.get('type') === 'connector' || bounds.w <= 0 || bounds.h <= 0
+        || Object.values(bounds).some(n => !Number.isFinite(n) || Math.abs(n) > 1e7)) return
+      item.doc?.transact(() => Object.entries(bounds).forEach(([key, value]) => item.set(key, value)))
+    },
+    editEndpoint(id: string, endpoint: 'start' | 'end', value: ConnectorEndpoint) {
+      const map = mapRef.current
+      const item = map?.get(id)
+      if (item?.get('type') !== 'connector') return
+      if (value.kind === 'bound' ? !map?.has(value.targetId) || map.get(value.targetId)?.get('type') === 'connector'
+        : [value.x, value.y].some(n => !Number.isFinite(n) || Math.abs(n) > 1e7)) return
+      item.set(endpoint, value)
     },
     addNote(x: number, y: number) {
       const id = crypto.randomUUID()

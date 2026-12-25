@@ -55,7 +55,7 @@ function WorkspaceBoard({ initialBoard, user }: { initialBoard: Board; user: Use
   const canvas = useRef<HTMLDivElement>(null)
   const focusedThread = useRef<string | null>(null)
   const selectedThread = detail?.thread.id === threadId ? detail : undefined
-  const { objects, synced, pending, addNote, renameFrame } = useSharedCanvas(board.id, !blocked)
+  const { objects, synced, pending, addNote, editLabel, moveObjects, resizeObject, editEndpoint } = useSharedCanvas(board.id, !blocked)
   const selectedThreadId = selectedThread?.thread.id
   const scene = useMemo(() => ({ title: board.title, objects }), [board.title, objects])
   const objectIndex = useMemo(() => new Map(objects.map(object => [object.id, object])), [objects])
@@ -185,10 +185,10 @@ function WorkspaceBoard({ initialBoard, user }: { initialBoard: Board; user: Use
     </header>
     <div className="discussion-layout">
       <div className="discussion-canvas" ref={canvas}>
-        <BoardCanvas board={scene} interactive readOnly activeTool={tool} selectedIds={selection} viewport={viewport}
+        <BoardCanvas board={scene} interactive readOnly={!mayUseAi || !synced} activeTool={tool} selectedIds={selection} viewport={viewport}
           onSelect={ids => { setSelection(ids); setParams({}); setTab(current => current === 'ai' ? current : 'discussion') }} onViewportChange={setViewport}
-          onCreateObject={() => ''} onCreateConnector={() => ''} onMoveObjects={noop} onResizeObject={noop}
-          onConnectorEndpointChange={noop} onTextChange={noop} onTextEditEnd={noop} onBusyChange={noop} onRegisterCancel={noop} />
+          onCreateObject={() => ''} onCreateConnector={() => ''} onMoveObjects={moveObjects} onResizeObject={resizeObject}
+          onConnectorEndpointChange={editEndpoint} onTextChange={editLabel} onTextEditEnd={noop} onBusyChange={noop} onRegisterCancel={noop} />
         <div className="discussion-tools">
           <button type="button" className={buttons} aria-pressed={tool === 'select'} onClick={() => setTool('select')}>Select</button>
           <button type="button" className={buttons} aria-pressed={tool === 'hand'} onClick={() => setTool('hand')}>Pan</button>
@@ -216,14 +216,15 @@ function WorkspaceBoard({ initialBoard, user }: { initialBoard: Board; user: Use
         {tab === 'ai' && mayUseAi ? <>
           <AiFacilitator boardId={board.id} selection={selection} ready={synced && !pending} onFocus={focusSource}
             stickySelection={selection.every(id => objectIndex.get(id)?.type === 'sticky' && objectIndex.get(id)?.text.trim())} />
-          {selectedObject?.type === 'frame' && <form className="discussion-composer" key={`${selectedObject.id}:${selectedObject.text}`}
+          {selectedObject && <form className="discussion-composer" key={`${selectedObject.id}:${selectedObject.text}`}
             onSubmit={event => {
               event.preventDefault()
               const label = String(new FormData(event.currentTarget).get('label') ?? '').trim()
-              if (label && synced) renameFrame(selectedObject.id, label)
+              if (synced) editLabel(selectedObject.id, label)
             }}>
-            <label>Frame label <input name="label" defaultValue={selectedObject.text} maxLength={64} required /></label>
-            <button type="submit" disabled={!synced} className={buttons}>Rename frame</button>
+            <label>{selectedObject.type === 'frame' ? 'Frame label' : selectedObject.type === 'connector' ? 'Relationship label' : 'Object label'}
+              <input name="label" defaultValue={selectedObject.text} maxLength={20000} /></label>
+            <button type="submit" disabled={!synced} className={buttons}>Save label</button>
           </form>}
         </>
           : tab === 'sharing' && board.role === 'owner' ? <BoardSharing boardId={board.id} /> : tab === 'inbox' ? <>
