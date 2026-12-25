@@ -9,8 +9,8 @@ export const maxSelection = 16
 const maxObjects = 24
 const maxObjectText = 280
 const maxTextBytes = 4500
-const text = (maxLength: number) => ({ type: 'string', minLength: 1, maxLength })
-const object = (properties: Record<string, unknown>) => ({
+export const text = (maxLength: number) => ({ type: 'string', minLength: 1, maxLength })
+export const object = (properties: Record<string, unknown>) => ({
   type: 'object', additionalProperties: false, required: Object.keys(properties), properties,
 })
 export const summarySchema = object({
@@ -28,13 +28,14 @@ export const proposedEditsSchema = object({
 })
 
 export type Context = {
-  scope: 'board' | 'selection'
+  scope: 'board' | 'selection' | 'prompt'
+  prompt?: string
   objects: { id: string; type: string; text: string }[]
   omitted: number
   shortened: number
 }
 export type Summary = { summary: string; source_ids: string[] }
-export type JobKind = 'summary' | 'cluster'
+export type JobKind = 'summary' | 'cluster' | 'diagram'
 export type Theme = { label: string; note_ids: string[] }
 export type Projected = ReturnType<typeof project>[number] & Record<string, unknown>
 export const clusterSchema = object({

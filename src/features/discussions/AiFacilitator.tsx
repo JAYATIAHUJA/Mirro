@@ -3,23 +3,25 @@ import { api, ApiError } from './api'
 
 type Job = {
   id: string
-  kind: 'summary' | 'cluster'
+  kind: 'summary' | 'cluster' | 'diagram'
   applied: boolean
   undone_at: string | null
+  edit_revision: number
   status: 'queued' | 'running' | 'completed' | 'failed'
   attempt: number
   selected_ids: string[]
   result: { summary: string; source_ids: string[]; included: number; omitted: number; shortened: number }
-    | { themes: { label: string; note_ids: string[] }[] } | null
+    | { themes: { label: string; note_ids: string[] }[] }
+    | { title: string; nodes: { id: string; label: string }[]; edges: { from: string; to: string; label: string }[] } | null
   error_code: string | null
 }
 type Jobs = { enabled: boolean; jobs: Job[] }
-type Submission = { request_id: string; selected_ids: string[]; kind: Job['kind'] }
+type Submission = { request_id: string; selected_ids: string[]; kind: Job['kind']; prompt?: string }
 const active = (job: Job) => job.status === 'queued' || job.status === 'running'
 const failures: Record<string, string> = {
   provider_unavailable: 'The model server could not finish this request. Check that it is running, then try again.',
   provider_configuration: 'The model is unavailable or misconfigured. Ask your administrator to check the model server.',
-  invalid_output: 'The model did not return a valid result. Try again with a smaller selection.',
+  invalid_output: 'The model did not return a valid result. Try a simpler prompt or smaller selection.',
   timed_out: 'The model took too long. Try a smaller selection or ask your administrator about a faster model.',
   queue_expired: 'The request waited too long in the queue. Try again.',
   worker_interrupted: 'Processing was interrupted too many times. Try again.',
@@ -27,7 +29,8 @@ const failures: Record<string, string> = {
 }
 const submissionErrors: Record<string, string> = {
   ai_disabled: 'The AI facilitator is not configured on this server.',
-  request_changed: 'The selection changed. Submit again with the current selection.',
+  request_changed: 'The job input changed. Submit a new request.',
+  invalid_prompt: 'Enter a diagram description of up to 900 characters.',
   job_active: 'You already have an active AI job. Wait for it to finish before starting another.',
   job_limit: 'You have reached the hourly AI job limit. Try again later.',
   selection_changed: 'Some selected objects are not on the saved board. Wait for sync and select them again.',
@@ -37,11 +40,11 @@ const submissionErrors: Record<string, string> = {
 }
 
 function jobStatus(job: Job) {
-  const title = job.kind === 'cluster' ? 'Clustering' : 'Summary'
+  const title = job.kind === 'diagram' ? 'Diagram' : job.kind === 'cluster' ? 'Clustering' : 'Summary'
   switch (job.status) {
     case 'queued': return job.attempt ? 'Waiting to retry' : 'Queued'
-    case 'running': return `${job.kind === 'cluster' ? 'Finding themes' : 'Generating summary'} (attempt ${job.attempt} of 3)`
-    case 'completed': return job.undone_at ? 'Clustering undone' : job.applied ? 'Clustering applied' : `${title} ready`
+    case 'running': return `${job.kind === 'diagram' ? 'Generating graph' : job.kind === 'cluster' ? 'Finding themes' : 'Generating summary'} (attempt ${job.attempt} of 3)`
+    case 'completed': return job.undone_at ? `${title} undone` : job.applied ? `${title} applied` : `${title} ready`
     case 'failed': return `${title} failed`
   }
 }
@@ -56,6 +59,7 @@ export function AiFacilitator({ boardId, selection, stickySelection, ready, onFo
   const [notice, setNotice] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [revision, refresh] = useState(0)
+  const [prompt, setPrompt] = useState('')
   const lastRequest = useRef<Submission | undefined>(undefined)
   const inFlight = useRef<AbortController | undefined>(undefined)
 
@@ -85,9 +89,11 @@ export function AiFacilitator({ boardId, selection, stickySelection, ready, onFo
 
   async function submit(kind: Job['kind']) {
     if (inFlight.current) return
-    const ids = [...selection].sort()
-    const body = lastRequest.current?.kind === kind && JSON.stringify(lastRequest.current.selected_ids) === JSON.stringify(ids)
-      ? lastRequest.current : { request_id: crypto.randomUUID(), selected_ids: ids, kind }
+    const ids = kind === 'diagram' ? [] : [...selection].sort()
+    const description = kind === 'diagram' ? prompt.trim() : undefined
+    const body = lastRequest.current?.kind === kind && lastRequest.current.prompt === description
+      && JSON.stringify(lastRequest.current.selected_ids) === JSON.stringify(ids)
+      ? lastRequest.current : { request_id: crypto.randomUUID(), selected_ids: ids, kind, prompt: description }
     lastRequest.current = body
     const controller = new AbortController()
     inFlight.current = controller
@@ -121,26 +127,36 @@ export function AiFacilitator({ boardId, selection, stickySelection, ready, onFo
     }
   }
 
-  async function edit(job: Job, action: 'apply' | 'undo') {
+  async function edit(job: Job, action: 'apply' | 'undo' | 'redo') {
     if (inFlight.current) return
     const controller = new AbortController()
     inFlight.current = controller
     setSubmitting(true)
     setRequestError('')
     try {
-      const result = await api<{ applied: boolean; undone: boolean }>(`${path}/${job.id}/${action}`, 'POST', undefined, controller.signal)
+      const diagram = job.kind === 'diagram'
+      const editPath = diagram ? `/boards/${boardId}/ai-diagrams/${job.id}/${action}` : `${path}/${job.id}/${action}`
+      const result = await api<{ applied: boolean; undone: boolean; edit_revision?: number }>(
+        editPath, 'POST', diagram ? { revision: job.edit_revision } : undefined, controller.signal)
       if (controller.signal.aborted) return
       setData(old => old && ({ ...old, jobs: old.jobs.map(item => item.id === job.id
-        ? { ...item, applied: result.applied, undone_at: result.undone ? new Date().toISOString() : null } : item) }))
-      if (action === 'apply' && !result.undone) setNotice('Themes added to the shared canvas. Use Show frame to find them.')
+        ? { ...item, applied: result.applied, undone_at: result.undone ? new Date().toISOString() : null,
+          edit_revision: result.edit_revision ?? item.edit_revision } : item) }))
+      if (action !== 'undo' && !result.undone) setNotice(diagram ? 'Diagram added to the shared canvas. Use Show diagram to find it.'
+        : 'Themes added to the shared canvas. Use Show frame to find them.')
       else setNotice('')
       refresh(n => n + 1)
     } catch (error) {
-      if (!controller.signal.aborted) setRequestError(error instanceof ApiError && error.status === 409
-        ? action === 'apply' ? 'The selected notes changed or were deleted. Run clustering again.'
+      if (!controller.signal.aborted) {
+        if (error instanceof ApiError && error.status === 409) refresh(n => n + 1)
+        setRequestError(error instanceof ApiError && error.status === 409
+        ? job.kind === 'diagram' ? 'The diagram or its history changed. This action would conflict with another edit.'
+          : action === 'apply' ? 'The selected notes changed or were deleted. Run clustering again.'
           : 'The grouped layout changed. Undo would overwrite another edit.'
         : error instanceof ApiError && error.status === 422
-          ? 'There is no room to place these frames. Try fewer or smaller notes.' : (error as Error).message)
+          ? job.kind === 'diagram' ? 'There is no room for this diagram at its intended location, or the board is full.'
+            : 'There is no room to place these frames. Try fewer or smaller notes.' : (error as Error).message)
+      }
     } finally {
       if (inFlight.current === controller) inFlight.current = undefined
       if (!controller.signal.aborted) setSubmitting(false)
@@ -150,7 +166,7 @@ export function AiFacilitator({ boardId, selection, stickySelection, ready, onFo
   const busy = !ready || submitting || Boolean(data?.jobs.some(active))
   return <>
     <h2>AI facilitator</h2>
-    <p>Summarize the board or group selected sticky notes into themes. Proposals are private until you apply a layout to the shared canvas.</p>
+    <p>Summarize the board, group sticky notes, or generate an editable diagram. Proposals are private until you apply them.</p>
     <p className="discussion-context">Context: {selection.length ? `${selection.length} selected ${selection.length === 1 ? 'object' : 'objects'}` : 'Board excerpt'}. Saved object text is sent to the configured model.</p>
     {selection.length > 16 && <p>Select up to 16 objects.</p>}
     {!ready && <p>Wait for the canvas to catch up before submitting.</p>}
@@ -170,11 +186,17 @@ export function AiFacilitator({ boardId, selection, stickySelection, ready, onFo
         </button>
       </div>
       <p>Shift-click to select 2–16 sticky notes with text.</p>
+      <form className="discussion-composer" onSubmit={event => { event.preventDefault(); void submit('diagram') }}>
+        <label>Diagram description <textarea rows={3} maxLength={900} required value={prompt}
+          onChange={event => setPrompt(event.target.value)} placeholder="Describe a system or brainstorm you want to draw" /></label>
+        <small>Only this description is sent to the model for diagram jobs.</small>
+        <button type="submit" className="editor-primary discussion-button" disabled={busy || !prompt.trim()}>Generate diagram</button>
+      </form>
     </>}
     {notice && <p role="status">{notice}</p>}
     {data?.jobs.map(job => <section className="discussion-item ai-job" key={job.id}>
       <div>
-        <strong>{job.selected_ids.length ? `Selection (${job.selected_ids.length})` : 'Board excerpt'}</strong>
+        <strong>{job.kind === 'diagram' ? 'Text to diagram' : job.selected_ids.length ? `Selection (${job.selected_ids.length})` : 'Board excerpt'}</strong>
         <p role="status">{jobStatus(job)}</p>
         {job.result && 'summary' in job.result && <>
           <p className="ai-summary">{job.result.summary}</p>
@@ -199,6 +221,30 @@ export function AiFacilitator({ boardId, selection, stickySelection, ready, onFo
             {job.applied ? 'Undo clustering' : 'Apply clusters'}
           </button>}
         </>}
+        {job.result && 'nodes' in job.result && (() => {
+          const { title, nodes, edges } = job.result
+          const labels = new Map(nodes.map(node => [node.id, node.label]))
+          return <>
+            <p className="ai-summary">{title} · {nodes.length} nodes · {edges.length} connections</p>
+            <details>
+              <summary>Review graph</summary>
+              <ul>{nodes.map(node => <li key={node.id}>{node.label}</li>)}</ul>
+              {!!edges.length && <ul>{edges.map(edge => <li key={`${edge.from}/${edge.to}`}>
+                {labels.get(edge.from)} → {labels.get(edge.to)}{edge.label ? `: ${edge.label}` : ''}
+              </li>)}</ul>}
+            </details>
+            <div className="discussion-tags">
+              <button type="button" className="editor-primary discussion-button" disabled={!ready || submitting}
+                onClick={() => void edit(job, job.undone_at ? 'redo' : job.applied ? 'undo' : 'apply')}>
+                {job.undone_at ? 'Redo diagram' : job.applied ? 'Undo diagram' : 'Apply diagram'}
+              </button>
+              {job.applied && !job.undone_at && <button type="button" className="editor-secondary discussion-button"
+                onClick={() => setNotice(onFocus(`ai-diagram-${job.id}`) ? '' : 'The diagram frame is not on the canvas yet or was deleted.')}>
+                Show diagram
+              </button>}
+            </div>
+          </>
+        })()}
         {job.status === 'failed' && <p>{job.error_code && Object.hasOwn(failures, job.error_code)
           ? failures[job.error_code] : 'The job could not be completed. Try again.'}</p>}
       </div>

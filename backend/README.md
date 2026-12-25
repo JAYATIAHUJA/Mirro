@@ -136,12 +136,22 @@ Apply and undo each commit one durable Yjs update, atomically with the job recei
 
 `src/ai/contracts.ts` defines a future versioned proposal schema for `create_note` and `update_text`. No route executes it. A future Apply action should recheck role and preconditions against current committed Yjs state, assign note IDs and placement on the server, and commit one batch through the durable canvas path. Undo should reverse only that user's batch and flag conflicts if the affected content has changed. It must not rewind the board or erase unrelated collaborator edits.
 
+### Generate a diagram from text
+
+Run migration `008_ai_diagrams`. Enter up to 900 characters in **Diagram description**, choose **Generate diagram**, review the nodes and connections, then **Apply diagram**. Owners and editors can move and resize shapes, move frames with their contents, rebind connector ends, and edit labels. Relationship text renders on the canvas itself.
+
+Submit `kind: "diagram"`, `prompt`, and `selected_ids: []` to the existing jobs API. Only the prompt is sent to the model, not the board. The worker validates a title, up to 18 nodes (`rect`, `ellipse`, or `sticky`), and up to 36 directed edges. Disconnected nodes and directed cycles are supported; missing endpoints, duplicate directed pairs, self-loops, unknown fields, and HTML tags are rejected. Labels are data and are never interpreted as code.
+
+The backend uses Dagre to arrange nodes left to right. It creates a native frame, shapes, and bound arrow connectors, checking the footprint against current board objects before writing. ELK supports richer compound layouts, ports, and routing, but would add complexity that Mirro's two-endpoint connectors cannot render. Dagre is a backend dependency and adds no browser bundle weight. Mirro does not store Dagre bend points, so lines may cross in dense graphs.
+
+`POST /api/boards/:boardId/ai-diagrams/:jobId/{apply,undo,redo}` accepts `{ revision }`, starting at `0`. Only the requester with current edit access can change diagram history. Each transition commits one CRDT update and receipt, then broadcasts; retried and stale revisions cannot repeat or reverse a later action. Undo rejects changed objects and later references to generated IDs. Redo restores the same IDs and placement, rejecting occupied space or ID collisions. History remains available while the job record exists.
+
 ### Test the provider
 
 `npm test` runs real PostgreSQL checks and an HTTP fixture for the Ollama adapter. To also test live inference on synthetic text, configure Ollama and `MIRRO_AI_MODEL`, set `MIRRO_AI_LIVE_TEST=1`, then run this from `backend/`:
 
 ```sh
-node --test --test-name-pattern="live Ollama" test/ai.check.ts test/clustering.check.ts
+node --test --test-name-pattern="live Ollama" test/ai.check.ts test/clustering.check.ts test/diagram.check.ts
 ```
 
 ## Verify
