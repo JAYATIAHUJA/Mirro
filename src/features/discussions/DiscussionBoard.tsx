@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { BoardCanvas } from '../board/BoardCanvas'
 import { BoardSharing } from './BoardSharing'
+import { AiFacilitator } from './AiFacilitator'
 import { fitBounds, screenToWorld, type Viewport } from '../board/coordinates'
 import { getObjectBounds } from '../board/geometry'
 import { api, older, type Board, type Detail, type Inbox, type Member, type Notice, type Thread, type Threads, type User } from './api'
@@ -45,7 +46,7 @@ function WorkspaceBoard({ initialBoard, user }: { initialBoard: Board; user: Use
   const [selection, setSelection] = useState<string[]>([])
   const [tool, setTool] = useState<'select' | 'hand'>('select')
   const [viewport, setViewport] = useState<Viewport>({ x: 80, y: 70, scale: 1 })
-  const [tab, setTab] = useState<'discussion' | 'inbox' | 'sharing'>('discussion')
+  const [tab, setTab] = useState<'discussion' | 'inbox' | 'sharing' | 'ai'>('discussion')
   const [revision, invalidate] = useState(0)
   const [inboxRevision, invalidateInbox] = useState(0)
   const [error, setError] = useState('')
@@ -60,6 +61,14 @@ function WorkspaceBoard({ initialBoard, user }: { initialBoard: Board; user: Use
   const objectIndex = useMemo(() => new Map(objects.map(object => [object.id, object])), [objects])
   const memberLabels = useMemo(() => new Map(members.map(member => [member.id, member.label])), [members])
   const mayWrite = board.role !== 'viewer'
+  const mayUseAi = board.role === 'owner' || board.role === 'editor'
+  const focusSource = (id: string) => {
+    const object = objectIndex.get(id)
+    if (!object || !canvas.current) return false
+    setViewport(fitBounds(getObjectBounds(object, objects), canvas.current.clientWidth, canvas.current.clientHeight))
+    setSelection([id])
+    return true
+  }
   const openThread = (id: string, notice?: string) => {
     focusedThread.current = null
     setTab('discussion')
@@ -171,11 +180,13 @@ function WorkspaceBoard({ initialBoard, user }: { initialBoard: Board; user: Use
       </button>
       {board.role === 'owner' && <button type="button" className={buttons}
         onClick={() => setTab(tab === 'sharing' ? 'discussion' : 'sharing')}>Share</button>}
+      {mayUseAi && <button type="button" className={buttons} aria-pressed={tab === 'ai'}
+        onClick={() => setTab(tab === 'ai' ? 'discussion' : 'ai')}>AI facilitator</button>}
     </header>
     <div className="discussion-layout">
       <div className="discussion-canvas" ref={canvas}>
         <BoardCanvas board={scene} interactive readOnly activeTool={tool} selectedIds={selection} viewport={viewport}
-          onSelect={ids => { setSelection(ids); setParams({}); setTab('discussion') }} onViewportChange={setViewport}
+          onSelect={ids => { setSelection(ids); setParams({}); setTab(current => current === 'ai' ? current : 'discussion') }} onViewportChange={setViewport}
           onCreateObject={() => ''} onCreateConnector={() => ''} onMoveObjects={noop} onResizeObject={noop}
           onConnectorEndpointChange={noop} onTextChange={noop} onTextEditEnd={noop} onBusyChange={noop} onRegisterCancel={noop} />
         <div className="discussion-tools">
@@ -187,7 +198,7 @@ function WorkspaceBoard({ initialBoard, user }: { initialBoard: Board; user: Use
             const at = screenToWorld({ x: size.clientWidth / 2, y: size.clientHeight / 2 }, viewport)
             setSelection([addNote(at.x - 110, at.y - 80)])
             setParams({})
-            setTab('discussion')
+            setTab(current => current === 'ai' ? current : 'discussion')
           }}>Add note</button>}
         </div>
         {synced && [...pinGroups.entries()].flatMap(([id, group]) => {
@@ -200,9 +211,10 @@ function WorkspaceBoard({ initialBoard, user }: { initialBoard: Board; user: Use
             onClick={() => openThread(item.id)}>{index + 1}</button>)
         })}
       </div>
-      <aside className="discussion-panel" aria-label={tab === 'inbox' ? 'Notification inbox' : tab === 'sharing' ? 'Board sharing' : 'Board discussions'}>
+      <aside className="discussion-panel" aria-label={tab === 'ai' ? 'AI facilitator' : tab === 'inbox' ? 'Notification inbox' : tab === 'sharing' ? 'Board sharing' : 'Board discussions'}>
         {error && <p role="alert" className="discussion-error">{error} <button type="button" onClick={() => setError('')}>Dismiss</button></p>}
-        {tab === 'sharing' && board.role === 'owner' ? <BoardSharing boardId={board.id} /> : tab === 'inbox' ? <>
+        {tab === 'ai' && mayUseAi ? <AiFacilitator boardId={board.id} selection={selection} ready={synced && !pending} onFocus={focusSource} />
+          : tab === 'sharing' && board.role === 'owner' ? <BoardSharing boardId={board.id} /> : tab === 'inbox' ? <>
           <h2>Inbox</h2>
           {!inbox.notifications.length && <p>No notifications yet.</p>}
           {inbox.notifications.map(notice => <Link className="discussion-item" key={noticeKey(notice)}

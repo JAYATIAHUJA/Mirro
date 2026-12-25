@@ -1,6 +1,8 @@
 import { isIP } from 'node:net'
 import { createApp } from './app.ts'
 import { openDatabase, requireSchema } from './db.ts'
+import { ollamaProvider } from './ai/provider.ts'
+import { startAiWorker } from './ai/worker.ts'
 
 function readConfiguration() {
   const value = process.env.MIRRO_ORIGIN
@@ -18,15 +20,17 @@ function readConfiguration() {
 }
 
 const { origin, port, host, trustProxy } = readConfiguration()
+const provider = ollamaProvider()
 const db = openDatabase()
-const app = createApp(db, origin, { logger: true, trustProxy })
+const app = createApp(db, origin, { logger: true, trustProxy }, Boolean(provider))
 db.on('error', () => app.log.error('Idle database connection failed'))
 
 try {
   await requireSchema(db)
   await app.listen({ port, host })
+  const stopWorker = provider && startAiWorker(db, provider, () => app.log.error('AI job worker database operation failed'))
   async function stop() {
-    try { await app.close() } finally { await db.end() }
+    try { await stopWorker?.(); await app.close() } finally { await db.end() }
   }
   for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     process.once(signal, () => { void stop().catch(() => { process.exitCode = 1 }) })
