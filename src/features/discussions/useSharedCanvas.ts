@@ -39,6 +39,12 @@ export function useSharedCanvas(id: string, active = true) {
   }, [id, active])
   return {
     objects, synced, pending,
+    renameFrame(id: string, label: string) {
+      const frame = mapRef.current?.get(id)
+      const text = frame?.get('text')
+      if (frame?.get('type') !== 'frame' || !(text instanceof Y.Text) || text.toString() === label) return
+      text.doc?.transact(() => { text.delete(0, text.length); text.insert(0, label) })
+    },
     addNote(x: number, y: number) {
       const id = crypto.randomUUID()
       mapRef.current?.set(id, new Y.Map<unknown>([

@@ -106,7 +106,7 @@ For local development, run the backend with `MIRRO_ORIGIN` set to the exact Vite
 
 ## AI facilitator
 
-Run migration `006_ai_jobs`. On a shared board, **AI facilitator** lets owners and editors summarize the board or a selection and jump to cited objects. Results are private to the requester while they retain an eligible board role. The facilitator reads committed canvas state, not local-only boards, discussions, or account information. It does not change the canvas.
+Run migrations `006_ai_jobs` and `007_ai_clustering`. On a shared board, **AI facilitator** lets owners and editors summarize the board or group selected sticky notes into themes. Proposals are private to the requester while they retain an eligible role. Only applying a clustering proposal changes the canvas. The facilitator reads committed canvas state, not local-only boards, discussions, or account information.
 
 ### Configure Ollama
 
@@ -124,7 +124,15 @@ The example model is a starting point, not a quality guarantee. Structured outpu
 - One worker per backend process claims jobs with `FOR UPDATE SKIP LOCKED`, then releases the database connection before inference. Jobs waiting over ten minutes expire. Inference has a 90-second attempt deadline and up to three attempts, with backoff for transient failures. A 105-second lease makes interrupted jobs recoverable; a stale attempt cannot finish or overwrite a replacement. Reclamation may repeat a model call that already reached the provider. Access is checked before inference, before publishing a result, and on reads. Revocation cannot recall data already sent.
 - PostgreSQL is the default because it already holds board authorization and avoids another service. Redis/BullMQ offers richer scheduling but adds a separate operating and durability boundary. Reconsider if measured queue load interferes with canvas sync or scheduling requirements outgrow this worker.
 
-Board text is untrusted. The model receives it as data, with no tools, SQL, shell, or canvas credentials. Mirro independently validates the JSON shape, length, and source IDs, and displays the summary as plain text. Even structurally valid output can be wrong.
+Board text is untrusted. The model receives it as data, with no tools, SQL, shell, or canvas credentials. Mirro independently validates the JSON shape, length, and source IDs, and displays generated text as plain text. Even structurally valid output can be wrong.
+
+### Cluster selected sticky notes
+
+Shift-click 2–16 text-bearing sticky notes, choose **Cluster with AI**, review the proposed themes, then select **Apply clusters**. The job API accepts `kind: "cluster"` with the selected IDs; absent `kind` still requests a summary. Unlike summaries, clustering sends complete note text or rejects the selection if it exceeds the budget (600 code points per note and 4,500 bytes of JSON-encoded text in total). The model only returns `{ themes: [{ label, note_ids }] }`. Each selected ID must occur once, labels must be distinct, and coordinates or other fields are rejected.
+
+The editor sends empty-body POSTs to `/api/boards/:boardId/ai-jobs/:jobId/apply` or `/undo`. The requester must still be an owner or editor. Apply rejects changes to any selected note since enqueue, including deletion, instead of using stale data. The server deterministically lays out editable frames and preserves the original note IDs, text, sizes and styles. It leaves other objects untouched, although connectors bound to moved notes follow their existing anchors. Use **Show frame** to find a generated frame or rename its label from the facilitator panel.
+
+Apply and undo each commit one durable Yjs update, atomically with the job receipt. Repeating either call cannot duplicate the edit. Only the requester can undo, while the job record is retained. Undo restores note positions and previous frame membership, preserves later text and styling changes to the notes, and rejects conflicting moves, missing notes, or changed or reused frames rather than overwriting other work. Applying an undone job again is a no-op; submit a new clustering job to regroup.
 
 `src/ai/contracts.ts` defines a future versioned proposal schema for `create_note` and `update_text`. No route executes it. A future Apply action should recheck role and preconditions against current committed Yjs state, assign note IDs and placement on the server, and commit one batch through the durable canvas path. Undo should reverse only that user's batch and flag conflicts if the affected content has changed. It must not rewind the board or erase unrelated collaborator edits.
 
@@ -133,7 +141,7 @@ Board text is untrusted. The model receives it as data, with no tools, SQL, shel
 `npm test` runs real PostgreSQL checks and an HTTP fixture for the Ollama adapter. To also test live inference on synthetic text, configure Ollama and `MIRRO_AI_MODEL`, set `MIRRO_AI_LIVE_TEST=1`, then run this from `backend/`:
 
 ```sh
-node --test --test-name-pattern="live Ollama" test/ai.check.ts
+node --test --test-name-pattern="live Ollama" test/ai.check.ts test/clustering.check.ts
 ```
 
 ## Verify

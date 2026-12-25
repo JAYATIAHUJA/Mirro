@@ -144,6 +144,7 @@ export function BoardCanvas({
     const element = canvasRef.current
     if (!element) return
 
+    setDimensions({ width: element.clientWidth, height: element.clientHeight })
     const observer = new ResizeObserver((entries) => {
       const entry = entries[0]
       if (entry) {
@@ -231,7 +232,7 @@ export function BoardCanvas({
   ) => {
     if (activeTool !== 'select') return
     if (readOnly) {
-      onSelect([object.id])
+      selectObject(object.id, event.evt.shiftKey)
       return
     }
     const nextIds = selectedIds.includes(object.id)
