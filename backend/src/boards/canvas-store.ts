@@ -82,7 +82,7 @@ export function createCanvasStore(db: Pool, onFence: (id: string) => void) {
   }
 
   async function run<T>(id: string, token: string | undefined, action: 'read' | 'editCanvas',
-    step: (doc: Y.Doc) => T, publish?: (bytes: Uint8Array) => void) {
+    step: (doc: Y.Doc, client: PoolClient, actor: string) => T | Promise<T>, publish?: (bytes: Uint8Array) => void) {
     return ordered(id, async () => {
       const client = await db.connect()
       const doc = new Y.Doc()
@@ -92,11 +92,11 @@ export function createCanvasStore(db: Pool, onFence: (id: string) => void) {
       try {
         await client.query('BEGIN')
         await client.query('SET LOCAL synchronous_commit = on')
-        await lockBoardAccess(client, id, token, action)
+        const { userId } = await lockBoardAccess(client, id, token, action)
         await restoreCanvas(client, id, doc)
         const updates: Uint8Array[] = []
         doc.on('update', bytes => updates.push(bytes))
-        const result = step(doc)
+        const result = await step(doc, client, userId)
         let bytes: Uint8Array | undefined
         if (action === 'editCanvas') {
           project(doc)

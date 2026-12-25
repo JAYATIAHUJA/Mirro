@@ -55,7 +55,7 @@ function WorkspaceBoard({ initialBoard, user }: { initialBoard: Board; user: Use
   const canvas = useRef<HTMLDivElement>(null)
   const focusedThread = useRef<string | null>(null)
   const selectedThread = detail?.thread.id === threadId ? detail : undefined
-  const { objects, synced, pending, addNote } = useSharedCanvas(board.id, !blocked)
+  const { objects, synced, pending, addNote, renameFrame } = useSharedCanvas(board.id, !blocked)
   const selectedThreadId = selectedThread?.thread.id
   const scene = useMemo(() => ({ title: board.title, objects }), [board.title, objects])
   const objectIndex = useMemo(() => new Map(objects.map(object => [object.id, object])), [objects])
@@ -213,7 +213,19 @@ function WorkspaceBoard({ initialBoard, user }: { initialBoard: Board; user: Use
       </div>
       <aside className="discussion-panel" aria-label={tab === 'ai' ? 'AI facilitator' : tab === 'inbox' ? 'Notification inbox' : tab === 'sharing' ? 'Board sharing' : 'Board discussions'}>
         {error && <p role="alert" className="discussion-error">{error} <button type="button" onClick={() => setError('')}>Dismiss</button></p>}
-        {tab === 'ai' && mayUseAi ? <AiFacilitator boardId={board.id} selection={selection} ready={synced && !pending} onFocus={focusSource} />
+        {tab === 'ai' && mayUseAi ? <>
+          <AiFacilitator boardId={board.id} selection={selection} ready={synced && !pending} onFocus={focusSource}
+            stickySelection={selection.every(id => objectIndex.get(id)?.type === 'sticky' && objectIndex.get(id)?.text.trim())} />
+          {selectedObject?.type === 'frame' && <form className="discussion-composer" key={`${selectedObject.id}:${selectedObject.text}`}
+            onSubmit={event => {
+              event.preventDefault()
+              const label = String(new FormData(event.currentTarget).get('label') ?? '').trim()
+              if (label && synced) renameFrame(selectedObject.id, label)
+            }}>
+            <label>Frame label <input name="label" defaultValue={selectedObject.text} maxLength={64} required /></label>
+            <button type="submit" disabled={!synced} className={buttons}>Rename frame</button>
+          </form>}
+        </>
           : tab === 'sharing' && board.role === 'owner' ? <BoardSharing boardId={board.id} /> : tab === 'inbox' ? <>
           <h2>Inbox</h2>
           {!inbox.notifications.length && <p>No notifications yet.</p>}

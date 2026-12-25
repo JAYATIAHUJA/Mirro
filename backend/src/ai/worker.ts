@@ -2,12 +2,12 @@ import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Pool } from 'pg'
 import { allows, boardAccess } from '../boards/access.ts'
-import { type Context, validateSummary } from './contracts.ts'
+import { type Context, type JobKind, validateClusters, validateSummary } from './contracts.ts'
 import { type AiProvider, ProviderFailure } from './provider.ts'
 
 const timeoutMs = 90_000
 const leaseSeconds = 105
-type Claim = { id: string; board_id: string; requester_id: string; context: Context; attempt: number; lease_id: string }
+type Claim = { id: string; board_id: string; requester_id: string; context: Context; attempt: number; lease_id: string; kind: JobKind }
 
 export async function maintainAiJobs(db: Pool) {
   await db.query(`
@@ -41,7 +41,7 @@ export async function claimAiJob(db: Pool) {
     UPDATE ai_jobs AS j SET status = 'running', attempt = j.attempt + 1, error_code = NULL,
       lease_id = $1, lease_until = clock_timestamp() + $2 * INTERVAL '1 second'
     FROM candidate WHERE j.id = candidate.id
-    RETURNING j.id, j.board_id, j.requester_id, j.context, j.attempt, j.lease_id
+    RETURNING j.id, j.board_id, j.requester_id, j.context, j.attempt, j.lease_id, j.kind
   `, [randomUUID(), leaseSeconds])
   return job
 }
@@ -73,7 +73,7 @@ export async function runAiJob(db: Pool, provider: AiProvider, job: Claim, shutd
       signal.addEventListener('abort', abort, { once: true })
       Promise.resolve().then(() => {
         signal.throwIfAborted()
-        return provider.summarize(job.context, signal)
+        return provider.summarize(job.context, signal, job.kind)
       }).then(resolve, reject).finally(() => signal.removeEventListener('abort', abort))
     })
   } catch (error) {
@@ -82,7 +82,7 @@ export async function runAiJob(db: Pool, provider: AiProvider, job: Claim, shutd
     return fail(db, job, code, code === 'timed_out' || code === 'provider_unavailable')
   }
   if (shutdown.aborted) return
-  const result = validateSummary(raw, job.context)
+  const result = job.kind === 'cluster' ? validateClusters(raw, job.context.objects.map(note => note.id)) : validateSummary(raw, job.context)
   if (!result) return fail(db, job, 'invalid_output')
   if (!await mayRun()) return fail(db, job, 'access_changed')
   if (shutdown.aborted) return
@@ -90,7 +90,7 @@ export async function runAiJob(db: Pool, provider: AiProvider, job: Claim, shutd
     UPDATE ai_jobs SET status = 'completed', result = $3, context = NULL,
       finished_at = clock_timestamp(), lease_id = NULL, lease_until = NULL
     WHERE id = $1 AND lease_id = $2 AND lease_until > clock_timestamp()
-  `, [job.id, job.lease_id, { ...result, scope: job.context.scope,
+  `, [job.id, job.lease_id, job.kind === 'cluster' ? result : { ...result, scope: job.context.scope,
     included: job.context.objects.length, omitted: job.context.omitted, shortened: job.context.shortened }])
 }
 

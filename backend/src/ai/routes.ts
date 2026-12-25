@@ -7,14 +7,14 @@ import { allows, boardAccess } from '../boards/access.ts'
 import { CanvasError } from '../boards/canvas-model.ts'
 import { lockBoardAccess } from '../boards/canvas-store.ts'
 import { transaction } from '../discussions/store.ts'
-import { extractContext, maxSelection, objectId } from './contracts.ts'
+import { extractClusterContext, extractContext, maxSelection, objectId, type JobKind } from './contracts.ts'
 
 const uuid = { type: 'string', pattern: '^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$' }
 const params = { type: 'object', required: ['boardId'], properties: { boardId: uuid } }
-const columns = 'id, status, attempt, selected_ids, created_at, result, error_code'
+const columns = 'id, kind, status, attempt, selected_ids, created_at, result, error_code, (application IS NOT NULL) AS applied, undone_at'
 const route = '/boards/:boardId/ai-jobs'
 type Params = { boardId: string }
-type Request = { request_id: string; selected_ids: string[] }
+type Request = { request_id: string; selected_ids: string[]; kind?: JobKind }
 
 export const aiRoutes: FastifyPluginAsync<{ db: Pool; origin: string; enabled: boolean }> = async (app, { db, origin, enabled }) => {
   app.addHook('onRequest', checkBrowserRequest(origin))
@@ -35,10 +35,11 @@ export const aiRoutes: FastifyPluginAsync<{ db: Pool; origin: string; enabled: b
   app.post<{ Params: Params; Body: Request }>(route, {
     schema: { params, body: {
       type: 'object', additionalProperties: false, required: ['request_id', 'selected_ids'],
-      properties: { request_id: uuid, selected_ids: { type: 'array', uniqueItems: true, maxItems: maxSelection, items: objectId } },
+      properties: { kind: { enum: ['summary', 'cluster'] }, request_id: uuid, selected_ids: { type: 'array', uniqueItems: true, maxItems: maxSelection, items: objectId } },
     } },
   }, async (request, reply) => {
     const { boardId } = request.params
+    const kind = request.body.kind ?? 'summary'
     const ids = [...request.body.selected_ids].sort()
     const outcome = await transaction(db, async client => {
       const { userId } = await lockBoardAccess(client, boardId, request.cookies[sessionCookie], 'editCanvas')
@@ -49,7 +50,7 @@ export const aiRoutes: FastifyPluginAsync<{ db: Pool; origin: string; enabled: b
       `, [userId, request.body.request_id])
       if (previous) {
         const { board_id, ...job } = previous
-        return board_id === boardId && JSON.stringify(job.selected_ids) === JSON.stringify(ids)
+        return board_id === boardId && job.kind === kind && JSON.stringify(job.selected_ids) === JSON.stringify(ids)
           ? { status: 202, job } : { status: 409, error: 'request_changed' }
       }
       const { rows: [limits] } = await client.query(`
@@ -60,13 +61,16 @@ export const aiRoutes: FastifyPluginAsync<{ db: Pool; origin: string; enabled: b
       `, [userId])
       if (limits.active) return { status: 409, error: 'job_active' }
       if (Number(limits.recent) >= 12) return { status: 429, error: 'job_limit' }
-      const context = await extractContext(client, boardId, ids)
+      if (kind === 'cluster' && ids.length < 2) return { status: 422, error: 'select_sticky_notes' }
+      const cluster = kind === 'cluster' ? await extractClusterContext(client, boardId, ids) : undefined
+      if (cluster?.error) return { status: cluster.error === 'selection_changed' ? 409 : 422, error: cluster.error }
+      const context = cluster?.context ?? await extractContext(client, boardId, ids)
       if (!context) return { status: 409, error: 'selection_changed' }
       if (!context.objects.length) return { status: 422, error: 'empty_context' }
       const { rows: [job] } = await client.query(`
-        INSERT INTO ai_jobs(id, board_id, requester_id, request_key, selected_ids, context)
-        VALUES($1,$2,$3,$4,$5,$6) RETURNING ${columns}
-      `, [randomUUID(), boardId, userId, request.body.request_id, ids, context])
+        INSERT INTO ai_jobs(id, board_id, requester_id, request_key, selected_ids, context, kind, source_version)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING ${columns}
+      `, [randomUUID(), boardId, userId, request.body.request_id, ids, context, kind, cluster?.version ?? null])
       return { status: 202, job }
     })
     return reply.code(outcome.status).send(outcome.job ? { job: outcome.job } : { code: outcome.error })

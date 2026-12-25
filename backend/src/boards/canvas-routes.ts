@@ -3,12 +3,14 @@ import { hash } from '@node-rs/argon2'
 import websocket from '@fastify/websocket'
 import { Hocuspocus, type WebSocketLike } from '@hocuspocus/server'
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify'
-import type { Pool } from 'pg'
+import type { Pool, PoolClient } from 'pg'
 import * as Y from 'yjs'
 import { sessionCookie, sessionDigest, sessionUser } from '../auth/sessions.ts'
 import { allows, boardAccess } from './access.ts'
 import { CanvasError, createObject, patchObject, project } from './canvas-model.ts'
 import { canvasRole, createCanvasStore } from './canvas-store.ts'
+import { checkBrowserRequest } from '../auth/browser.ts'
+import { clusterEdit } from '../ai/cluster-edit.ts'
 
 const uuid = { type: 'string', pattern: '^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$' }
 const objectId = { type: 'string', pattern: '^[a-zA-Z0-9_-]{1,128}$' }
@@ -118,9 +120,8 @@ export const canvasRoutes: FastifyPluginAsync<{ db: Pool; origin: string }> = as
     })
   })
 
-  async function mutate<T>(request: FastifyRequest<{ Params: BoardParams }>, step: (doc: Y.Doc) => T) {
-    const token = bearer(request)
-    const id = request.params.board_id
+  async function mutate<T>(id: string, token: string | undefined,
+    step: (doc: Y.Doc, client: PoolClient, actor: string) => T | Promise<T>) {
     const user = await sessionUser(db, token)
     if (!user) throw new CanvasError(401)
     const role = (await boardAccess(db, user.id, id))?.role
@@ -143,15 +144,26 @@ export const canvasRoutes: FastifyPluginAsync<{ db: Pool; origin: string }> = as
     schema: { params: boardParams, body }, bodyLimit: 32 * 1024,
   }, async (request, reply) => {
     const id = randomUUID()
-    await mutate(request, doc => createObject(doc, id, request.body))
+    await mutate(request.params.board_id, bearer(request), doc => createObject(doc, id, request.body))
     return reply.code(201).send({ id })
   })
   app.patch<{ Params: BoardParams & { id: string } }>('/boards/:board_id/objects/:id', {
     schema: { params: itemParams, body }, bodyLimit: 32 * 1024,
   }, async (request, reply) => {
-    await mutate(request, doc => patchObject(doc, request.params.id, request.body))
+    await mutate(request.params.board_id, bearer(request), doc => patchObject(doc, request.params.id, request.body))
     return reply.code(204).send()
   })
+
+  for (const action of ['apply', 'undo'] as const) {
+    app.post<{ Params: BoardParams & { jobId: string } }>(`/boards/:board_id/ai-jobs/:jobId/${action}`, {
+      onRequest: checkBrowserRequest(origin),
+      schema: { params: { type: 'object', required: ['board_id', 'jobId'], properties: { board_id: uuid, jobId: uuid } } },
+    }, async request => {
+      const { board_id, jobId } = request.params
+      return mutate(board_id, request.cookies[sessionCookie],
+        (doc, client, actor) => clusterEdit(client, doc, board_id, actor, jobId, action === 'undo'))
+    })
+  }
 
   if (process.env.NODE_ENV === 'test' && process.env.MIRRO_ENABLE_EVAL === '1') {
     const roles = ['owner', 'editor', 'commenter', 'viewer'] as const

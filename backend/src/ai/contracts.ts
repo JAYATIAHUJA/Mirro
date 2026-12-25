@@ -1,4 +1,5 @@
 import * as Y from 'yjs'
+import { createHash } from 'node:crypto'
 import type { PoolClient } from 'pg'
 import { project } from '../boards/canvas-model.ts'
 import { restoreCanvas } from '../boards/canvas-store.ts'
@@ -33,6 +34,58 @@ export type Context = {
   shortened: number
 }
 export type Summary = { summary: string; source_ids: string[] }
+export type JobKind = 'summary' | 'cluster'
+export type Theme = { label: string; note_ids: string[] }
+export type Projected = ReturnType<typeof project>[number] & Record<string, unknown>
+export const clusterSchema = object({
+  themes: { type: 'array', minItems: 1, maxItems: maxSelection, items: object({
+    label: text(64),
+    note_ids: { type: 'array', minItems: 1, maxItems: maxSelection, uniqueItems: true, items: objectId },
+  }) },
+})
+
+export function sourceVersion(items: Projected[]) {
+  return createHash('sha256').update(JSON.stringify(items.map(item =>
+    Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b)))))).digest('hex')
+}
+
+export function validateClusters(value: unknown, ids: string[]) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== 1) return null
+  const { themes } = value as { themes?: unknown }
+  if (!Array.isArray(themes) || themes.length < 1 || themes.length > ids.length) return null
+  const remaining = new Set(ids)
+  const labels = new Set<string>()
+  const validated: Theme[] = []
+  for (const theme of themes) {
+    if (!theme || typeof theme !== 'object' || Array.isArray(theme) || Object.keys(theme).length !== 2
+      || typeof theme.label !== 'string' || !Array.isArray(theme.note_ids) || !theme.note_ids.length || theme.note_ids.length > ids.length) return null
+    const label = theme.label.trim()
+    const normalized = label.normalize('NFKC').toLowerCase()
+    if (!label || label.length > 64 || /[\p{Cc}\p{Cf}]/u.test(label) || labels.has(normalized)) return null
+    labels.add(normalized)
+    for (const id of theme.note_ids) if (typeof id !== 'string' || !remaining.delete(id)) return null
+    validated.push({ label, note_ids: [...theme.note_ids].sort() })
+  }
+  return remaining.size ? null : { themes: validated.sort((a, b) => a.note_ids[0].localeCompare(b.note_ids[0])) }
+}
+
+export async function extractClusterContext(client: PoolClient, boardId: string, ids: string[]) {
+  const doc = new Y.Doc()
+  try {
+    await restoreCanvas(client, boardId, doc)
+    const selected = new Set(ids)
+    const notes = project(doc).filter(item => selected.has(item.id))
+    if (notes.length !== ids.length) return { error: 'selection_changed' } as const
+    if (notes.some(note => note.type !== 'sticky' || !note.text.trim())) return { error: 'select_sticky_notes' } as const
+    if (notes.some(note => Array.from(note.text).length > 600) ||
+      notes.reduce((bytes, note) => bytes + Buffer.byteLength(JSON.stringify(note.text)), 0) > maxTextBytes) {
+      return { error: 'selection_too_large' } as const
+    }
+    const context: Context = { scope: 'selection', omitted: 0, shortened: 0,
+      objects: notes.map(({ id, type, text }) => ({ id, type, text })) }
+    return { context, version: sourceVersion(notes) }
+  } finally { doc.destroy() }
+}
 
 export async function extractContext(client: PoolClient, boardId: string, selectedIds: string[]): Promise<Context | null> {
   const doc = new Y.Doc()
