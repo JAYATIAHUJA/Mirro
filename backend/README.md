@@ -104,6 +104,38 @@ In the shared view, select an object to start a discussion, use the roster picke
 
 For local development, run the backend with `MIRRO_ORIGIN` set to the exact Vite URL and run `npm run dev` from the repository root. The Vite `/api` proxy defaults to `http://127.0.0.1:3001`; override it with `MIRRO_API_TARGET` if necessary. In production, route `/api` to the backend on the same origin as the frontend and enable WebSocket upgrades on `/api/sync/`.
 
+## AI facilitator
+
+Run migration `006_ai_jobs`. On a shared board, **AI facilitator** lets owners and editors summarize the board or a selection and jump to cited objects. Results are private to the requester while they retain an eligible board role. The facilitator reads committed canvas state, not local-only boards, discussions, or account information. It does not change the canvas.
+
+### Configure Ollama
+
+1. Install and run [Ollama](https://ollama.com/download). For local-only deployments, set `OLLAMA_NO_CLOUD=1` for its server process. Pull an open-weight model such as `ollama pull qwen2.5:3b`.
+2. Set `MIRRO_AI_MODEL=qwen2.5:3b` and restart Mirro's backend. An unset model disables new jobs and the worker. The default endpoint is `http://127.0.0.1:11434`.
+3. For a remote self-hosted Ollama endpoint, set `MIRRO_AI_URL` to its HTTPS origin. This endpoint receives board excerpts. If its gateway requires a bearer key, inject `MIRRO_AI_API_KEY` into the backend process from your secret manager. Keys require HTTPS and never belong in URLs, code, or client config. Mirro does not follow redirects or take endpoint or model settings from the browser.
+
+The example model is a starting point, not a quality guarantee. Structured output quality, model load time, and generation speed depend on the model, Ollama version, and hardware. Self-hosted inference avoids per-call API fees but still uses compute and memory. Measure on representative synthetic notes before enabling it for users.
+
+### Job API and processing
+
+- `POST /api/boards/:boardId/ai-jobs` accepts `{ request_id, selected_ids }`. Use a UUID and up to 16 unique object IDs, or `[]` for a board excerpt. It requires a cookie session and the exact app origin, and returns `202 { job }` without waiting for inference. Repeating the same ID and scope returns the original job while its record exists; reuse for another scope or board returns `409`. Limits are one active job and 12 accepted submissions per requester per hour.
+- `GET /api/boards/:boardId/ai-jobs` returns `enabled` and up to 10 recent jobs for the requester, without the inputs or other users' jobs. The panel polls while it is open and work is active. Progress reflects state and attempt, not a percentage.
+- PostgreSQL stores a bounded excerpt with each active job: up to 24 text-bearing objects, 280 code points per object, and 4,500 total UTF-8 bytes of text. Results report omitted and shortened objects. Raw inputs are cleared when the job completes or fails permanently. While the worker is enabled, it removes terminal records after seven days. Deleting the board deletes its jobs.
+- One worker per backend process claims jobs with `FOR UPDATE SKIP LOCKED`, then releases the database connection before inference. Jobs waiting over ten minutes expire. Inference has a 90-second attempt deadline and up to three attempts, with backoff for transient failures. A 105-second lease makes interrupted jobs recoverable; a stale attempt cannot finish or overwrite a replacement. Reclamation may repeat a model call that already reached the provider. Access is checked before inference, before publishing a result, and on reads. Revocation cannot recall data already sent.
+- PostgreSQL is the default because it already holds board authorization and avoids another service. Redis/BullMQ offers richer scheduling but adds a separate operating and durability boundary. Reconsider if measured queue load interferes with canvas sync or scheduling requirements outgrow this worker.
+
+Board text is untrusted. The model receives it as data, with no tools, SQL, shell, or canvas credentials. Mirro independently validates the JSON shape, length, and source IDs, and displays the summary as plain text. Even structurally valid output can be wrong.
+
+`src/ai/contracts.ts` defines a future versioned proposal schema for `create_note` and `update_text`. No route executes it. A future Apply action should recheck role and preconditions against current committed Yjs state, assign note IDs and placement on the server, and commit one batch through the durable canvas path. Undo should reverse only that user's batch and flag conflicts if the affected content has changed. It must not rewind the board or erase unrelated collaborator edits.
+
+### Test the provider
+
+`npm test` runs real PostgreSQL checks and an HTTP fixture for the Ollama adapter. To also test live inference on synthetic text, configure Ollama and `MIRRO_AI_MODEL`, set `MIRRO_AI_LIVE_TEST=1`, then run this from `backend/`:
+
+```sh
+node --test --test-name-pattern="live Ollama" test/ai.check.ts
+```
+
 ## Verify
 
 Run `npm run typecheck` and `npm test`. Tests reuse the durability experiment's temporary PostgreSQL launcher and never touch the existing PostgreSQL service. Set `MIRRO_PG_BIN` to the absolute directory containing `initdb`, `pg_ctl`, and `postgres`. Suites cover authentication, tenant isolation, realtime canvas authorization and recovery, discussion transactions and event delivery, and share authorization, concurrent redemption, expiry and rollback.

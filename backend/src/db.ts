@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { Pool } from 'pg'
 
-const migrations = ['001_auth', '002_boards', '003_canvas', '004_discussions', '005_sharing'] as const
+const migrations = ['001_auth', '002_boards', '003_canvas', '004_discussions', '005_sharing', '006_ai_jobs'] as const
 
 export function openDatabase(connectionString = process.env.DATABASE_URL) {
   if (!connectionString) throw new Error('DATABASE_URL is required')

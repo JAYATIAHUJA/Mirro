@@ -23,6 +23,7 @@
 .discussion-tools { position: absolute; top: .65rem; left: .65rem; display: flex; gap: .3rem; z-index: 1; }
 .discussion-button { padding: .35rem .55rem; font-size: .82rem; }
 .discussion-tools [aria-pressed=true] { background: #e9e3fa; color: #48328e; }
+.discussion-header [aria-pressed=true] { background: #e9e3fa; color: #48328e; }
 .discussion-pin {
   position: absolute; width: 1.7rem; height: 1.7rem; transform: translate(-50%, -50%);
   border: 2px solid white; border-radius: 50% 50% 50% .27rem; background: #5842a2; color: white;
@@ -39,6 +40,9 @@
 }
 .discussion-item strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .discussion-item:hover { background: #f0ebfc; }
+.ai-job { align-items: start; }
+.ai-job > div { min-width: 0; }
+.ai-summary { white-space: pre-wrap; overflow-wrap: anywhere; }
 .discussion-composer { margin-block: .7rem; }
 .discussion-composer textarea { resize: vertical; }
 .discussion-messages { display: grid; gap: .55rem; padding: 0; margin-block: .65rem; list-style: none; }
