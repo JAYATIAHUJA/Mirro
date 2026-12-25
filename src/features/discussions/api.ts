@@ -17,11 +17,13 @@ export type Inbox = Page & { notifications: Notice[]; unread_count: number }
 
 export class ApiError extends Error {
   status: number
-  constructor(status: number) {
+  code?: string
+  constructor(status: number, code?: string) {
     super(status === 401 ? 'Please sign in again.' : status === 403 ? 'You do not have permission for this action.'
       : status === 404 ? 'This item is no longer available.' : status === 409 ? 'This action conflicts with a recent change.'
       : 'Mirro could not complete the request. Try again.')
     this.status = status
+    this.code = code
   }
 }
 
@@ -31,7 +33,10 @@ export async function api<T>(path: string, method = 'GET', body?: object, signal
     headers: body ? { 'Content-Type': 'application/json' } : undefined,
     body: body ? JSON.stringify(body) : undefined,
   })
-  if (!response.ok) throw new ApiError(response.status)
+  if (!response.ok) {
+    const error = await response.json().catch(() => null)
+    throw new ApiError(response.status, typeof error?.code === 'string' ? error.code : undefined)
+  }
   return response.status === 204 ? undefined as T : response.json()
 }
 

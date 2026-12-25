@@ -4,6 +4,7 @@ import type { Pool } from 'pg'
 import { allows, boardAccess } from '../boards/access.ts'
 import { type Context, type JobKind, validateClusters, validateSummary } from './contracts.ts'
 import { validateDiagram } from './diagram-contract.ts'
+import { briefSections, validateBrief } from './brief-contract.ts'
 import { type AiProvider, ProviderFailure } from './provider.ts'
 
 const timeoutMs = 90_000
@@ -83,17 +84,20 @@ export async function runAiJob(db: Pool, provider: AiProvider, job: Claim, shutd
     return fail(db, job, code, code === 'timed_out' || code === 'provider_unavailable')
   }
   if (shutdown.aborted) return
-  const result = job.kind === 'diagram' ? validateDiagram(raw)
+  const brief = job.kind === 'summary' && job.context.brief_sources ? validateBrief(raw, job.context) : undefined
+  const result = brief !== undefined ? brief : job.kind === 'diagram' ? validateDiagram(raw)
     : job.kind === 'cluster' ? validateClusters(raw, job.context.objects.map(note => note.id)) : validateSummary(raw, job.context)
   if (!result) return fail(db, job, 'invalid_output')
   if (!await mayRun()) return fail(db, job, 'access_changed')
   if (shutdown.aborted) return
+  const cited = brief && new Set(briefSections.flatMap(section => brief[section].flatMap(row => row.evidence.map(cite => cite.object_id))))
+  const versions = cited ? JSON.stringify(Object.fromEntries([...cited].map(id => [id, job.context.brief_sources![id]]))) : null
   await db.query(`
     UPDATE ai_jobs SET status = 'completed', result = $3, context = NULL,
-      finished_at = clock_timestamp(), lease_id = NULL, lease_until = NULL
+      finished_at = clock_timestamp(), lease_id = NULL, lease_until = NULL, source_version = COALESCE($4, source_version)
     WHERE id = $1 AND lease_id = $2 AND lease_until > clock_timestamp()
   `, [job.id, job.lease_id, job.kind !== 'summary' ? result : { ...result, scope: job.context.scope,
-    included: job.context.objects.length, omitted: job.context.omitted, shortened: job.context.shortened }])
+    included: job.context.objects.length, omitted: job.context.omitted, shortened: job.context.shortened }, versions])
 }
 
 export function startAiWorker(db: Pool, provider: AiProvider, onError: () => void) {

@@ -106,7 +106,7 @@ For local development, run the backend with `MIRRO_ORIGIN` set to the exact Vite
 
 ## AI facilitator
 
-Run migrations `006_ai_jobs` and `007_ai_clustering`. On a shared board, **AI facilitator** lets owners and editors summarize the board or group selected sticky notes into themes. Proposals are private to the requester while they retain an eligible role. Only applying a clustering proposal changes the canvas. The facilitator reads committed canvas state, not local-only boards, discussions, or account information.
+On a shared board, **AI facilitator** lets owners and editors generate cited meeting briefs, group sticky notes, and create editable diagrams. Proposals are private to the requester while they retain an eligible role. Applying a proposal changes the shared canvas. The facilitator reads committed canvas state, not local-only boards, discussions, or account information.
 
 ### Configure Ollama
 
@@ -125,6 +125,14 @@ The example model is a starting point, not a quality guarantee. Structured outpu
 - PostgreSQL is the default because it already holds board authorization and avoids another service. Redis/BullMQ offers richer scheduling but adds a separate operating and durability boundary. Reconsider if measured queue load interferes with canvas sync or scheduling requirements outgrow this worker.
 
 Board text is untrusted. The model receives it as data, with no tools, SQL, shell, or canvas credentials. Mirro independently validates the JSON shape, length, and source IDs, and displays generated text as plain text. Even structurally valid output can be wrong.
+
+### Cited meeting briefs
+
+Choose **Summarize board** or **Summarize selection**. The draft includes an executive summary, themes, recorded decisions, open questions, and action items. Open each citation to see verbatim evidence and jump to its source. Summaries sample across frames and ungrouped areas within the context budget, so large boards may be represented by an excerpt. The result reports coverage.
+
+Mirro checks each citation against the actual excerpt. Decisions and actions must use recorded wording and explicit markers such as `Decision:` and `Action:`. Owner and deadline fields must follow the action and be quoted in full. For example: `Action: Write sync tests; Owner: Priya Shah; Deadline: Friday afternoon`. Unlabelled decisions, commitments and assignments can be omitted. Citation validation does not prove every interpretation.
+
+**Insert brief** adds a frame of editable section cards with source IDs and quotes, without altering the source objects. Insertion rejects changed or deleted cited text. The requester can undo and redo through the same revisioned transaction path used by diagrams. Undo refuses to delete edited or referenced cards. Clustering also uses grouped apply and undo, but does not support redo. Old paragraph-only summaries remain readable and cannot be inserted.
 
 ### Cluster selected sticky notes
 
@@ -153,6 +161,14 @@ The backend uses Dagre to arrange nodes left to right. It creates a native frame
 ```sh
 node --test --test-name-pattern="live Ollama" test/ai.check.ts test/clustering.check.ts test/diagram.check.ts
 ```
+
+To run all three capabilities through the real job worker and disposable PostgreSQL board, also configure `MIRRO_PG_BIN` if needed and run:
+
+```sh
+node --test --test-name-pattern="live facilitator end-to-end" test/brief.check.ts
+```
+
+The test prints synthetic results, completion time, provider response latency, and token counts when Ollama returns them. Local Ollama has no per-call provider fee; hosted costs depend on endpoint pricing and are not inferred from tokens alone.
 
 ## Verify
 

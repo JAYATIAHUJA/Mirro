@@ -30,14 +30,17 @@ export const proposedEditsSchema = object({
 export type Context = {
   scope: 'board' | 'selection' | 'prompt'
   prompt?: string
-  objects: { id: string; type: string; text: string }[]
+  objects: { id: string; type: string; text: string; truncated?: true }[]
   omitted: number
   shortened: number
+  // Present only for new summary jobs. Never sent to the provider.
+  brief_sources?: Record<string, string>
 }
 export type Summary = { summary: string; source_ids: string[] }
 export type JobKind = 'summary' | 'cluster' | 'diagram'
 export type Theme = { label: string; note_ids: string[] }
 export type Projected = ReturnType<typeof project>[number] & Record<string, unknown>
+export const textVersion = (value: string) => createHash('sha256').update(value).digest('hex')
 export const clusterSchema = object({
   themes: { type: 'array', minItems: 1, maxItems: maxSelection, items: object({
     label: text(64),
@@ -96,25 +99,47 @@ export async function extractContext(client: PoolClient, boardId: string, select
     const selected = new Set(selectedIds)
     const scoped = selected.size ? all.filter(item => selected.has(item.id)) : all
     if (selected.size && scoped.length !== selected.size) return null
-    const relevant = scoped.filter(item => item.text.trim())
+    const relevant: Projected[] = scoped.filter(item => item.text.trim())
+    const groups = new Map<string, Projected[]>()
+    for (const item of relevant) {
+      const key = typeof item.frameId === 'string' ? `frame:${item.frameId}` : item.type === 'frame' ? `frame:${item.id}` :
+        `area:${Math.floor(Number(item.x ?? 0) / 1000)}:${Math.floor(Number(item.y ?? 0) / 1000)}`
+      const group = groups.get(key)
+      if (group) group.push(item)
+      else groups.set(key, [item])
+    }
+    const sample: Projected[] = []
+    for (let round = 0; sample.length < Math.min(relevant.length, maxObjects); round++) {
+      for (const group of groups.values()) {
+        if (group[round]) sample.push(group[round])
+        if (sample.length === maxObjects) break
+      }
+    }
     const objects: Context['objects'] = []
+    const fingerprints: [string, string][] = []
     let bytesLeft = maxTextBytes
+    const perObjectBytes = Math.floor(maxTextBytes / Math.max(1, sample.length))
     let shortened = 0
-    for (const { id, type, text } of relevant.slice(0, maxObjects)) {
+    for (const { id, type, text } of sample) {
       const original = text.trim()
-      let excerpt = '', count = 0
+      let excerpt = '', count = 0, used = 0
       for (const char of original) {
-        const size = Buffer.byteLength(char)
-        if (count >= maxObjectText || size > bytesLeft) break
+        const size = Buffer.byteLength(JSON.stringify(char)) - 2
+        if (count >= maxObjectText || size > bytesLeft || used + size > perObjectBytes) break
         excerpt += char
         count++
         bytesLeft -= size
+        used += size
       }
       if (!excerpt) break
-      if (excerpt !== original) shortened++
-      objects.push({ id, type, text: excerpt })
+      if (excerpt !== original) {
+        shortened++
+        objects.push({ id, type, text: excerpt, truncated: true })
+      } else objects.push({ id, type, text: excerpt })
+      fingerprints.push([id, textVersion(text)])
     }
-    return { scope: selected.size ? 'selection' : 'board', objects, omitted: scoped.length - objects.length, shortened }
+    return { scope: selected.size ? 'selection' : 'board', objects, omitted: scoped.length - objects.length, shortened,
+      brief_sources: Object.fromEntries(fingerprints) }
   } finally { doc.destroy() }
 }
 

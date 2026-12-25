@@ -3,8 +3,9 @@ import { isDeepStrictEqual } from 'node:util'
 import type { PoolClient } from 'pg'
 import type * as Y from 'yjs'
 import { CanvasError, createObject, objectsOf, project } from '../boards/canvas-model.ts'
-import type { Projected } from './contracts.ts'
+import { textVersion, type Projected } from './contracts.ts'
 import { validateDiagram, type Diagram } from './diagram-contract.ts'
+import { briefSections, type Brief, type Claim, type Action } from './brief-contract.ts'
 
 type Box = { x: number; y: number; w: number; h: number }
 type Receipt = { items: Projected[] }
@@ -87,14 +88,48 @@ function references(item: Projected, ids: Set<string>) {
     value && typeof value === 'object' && 'targetId' in value && ids.has(String(value.targetId)))
 }
 
-export async function diagramEdit(client: PoolClient, doc: Y.Doc, board: string, actor: string, id: string,
-  action: DiagramAction, expected: number) {
+const sectionTitles = ['Executive summary', 'Discussion themes', 'Recorded decisions', 'Open questions', 'Action items']
+const actionDetails = (row: Claim | Action) => 'owner' in row
+  ? [row.owner && `Owner: ${row.owner}`, row.deadline && `Deadline: ${row.deadline}`].filter(Boolean).join(' · ') : ''
+
+function layoutBrief(brief: Brief, id: string, all: Projected[]): Projected[] {
+  const frameId = `ai-brief-${id}`
+  const width = 600, padding = 32
+  let y = 60
+  const cards = briefSections.flatMap((section, i) => {
+    const entries = brief[section].length ? brief[section] : [{ text: 'None recorded in the reviewed content.', evidence: [] }]
+    return entries.map((row, j) => {
+      const details = actionDetails(row)
+      const citations = row.evidence.map(({ object_id, quote }) => `Source ${object_id}: “${quote}”`)
+      const text = [
+        `${sectionTitles[i]}${entries.length > 1 ? ` ${j + 1}` : ''}`, row.text,
+        ...(details ? [details] : []), ...citations,
+      ].join('\n')
+      const h = Math.max(96, text.split('\n').reduce((lines, line) => lines + Math.ceil(line.length / 30), 0) * 24 + 32)
+      const card = { id: `${frameId}-${i}-${j}`, type: 'rect', frameId, x: padding, y, w: width, h,
+        text, fill: '#eee8fb', fontSize: 16, textAlign: 'left' }
+      y += h + 16
+      return card
+    })
+  })
+  const w = width + padding * 2, h = y + 16
+  const [x0, y0] = place(w, h, boardObstacles(all))
+  return [{ id: frameId, type: 'frame', text: 'AI meeting brief', x: x0, y: y0, w, h },
+    ...cards.map(card => ({ ...card, x: card.x + x0, y: card.y + y0 }))]
+}
+
+export class BriefStale extends CanvasError {
+  constructor() { super(409) }
+}
+
+export async function generatedEdit(client: PoolClient, doc: Y.Doc, board: string, actor: string, id: string,
+  action: DiagramAction, expected: number, kind: 'diagram' | 'summary') {
   const { rows: [job] } = await client.query<{
-    status: string; result: unknown; application: Receipt | null; undone_at: Date | null; edit_revision: number
+    status: string; result: unknown; application: Receipt | null; undone_at: Date | null; edit_revision: number; source_version: string | null
   }>(`
-    SELECT status, result, application, undone_at, edit_revision
-    FROM ai_jobs WHERE id=$1 AND board_id=$2 AND requester_id=$3 AND kind='diagram' FOR UPDATE
-  `, [id, board, actor])
+    SELECT status, result, application, undone_at, edit_revision, source_version
+    FROM ai_jobs WHERE id=$1 AND board_id=$2 AND requester_id=$3 AND kind=$4 FOR UPDATE
+  `, [id, board, actor, kind])
   if (!job) throw new CanvasError(404)
   const current = job.edit_revision
   const state = { applied: Boolean(job.application), undone: Boolean(job.undone_at), edit_revision: current }
@@ -110,9 +145,20 @@ export async function diagramEdit(client: PoolClient, doc: Y.Doc, board: string,
   const byId = new Map(all.map(item => [item.id, item]))
   let items: Projected[]
   if (action === 'apply') {
-    const graph = validateDiagram(job.result)
-    if (!graph) throw new CanvasError(409)
-    items = layoutDiagram(graph, id, all)
+    if (kind === 'diagram') {
+      const graph = validateDiagram(job.result)
+      if (!graph) throw new CanvasError(409)
+      items = layoutDiagram(graph, id, all)
+    } else {
+      // These receipts are generated only after validation against the job's original excerpts.
+      if (!job.source_version) throw new CanvasError(409)
+      const versions = Object.entries(JSON.parse(job.source_version) as Record<string, string>)
+      if (!versions.length || versions.some(([id, hash]) => {
+        const source = byId.get(id)
+        return !source || textVersion(source.text) !== hash
+      })) throw new BriefStale()
+      items = layoutBrief(job.result as Brief, id, all)
+    }
   } else {
     items = job.application!.items
   }
