@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fitBounds, screenToWorld, zoomAtPoint, type Viewport } from './coordinates'
+import { fitBounds, nextZoomStep, readWheel, screenToWorld, zoomAtPoint, type Viewport } from './coordinates'
 
 describe('canvas coordinate transforms', () => {
   it('converts screen coordinates to world coordinates', () => {
@@ -21,7 +21,7 @@ describe('canvas coordinate transforms', () => {
     const cursor = { x: 200, y: 150 }
     const next = zoomAtPoint(viewport, cursor, 100)
 
-    expect(next.scale).toBe(3)
+    expect(next.scale).toBe(4)
     expect(screenToWorld(cursor, next)).toEqual(screenToWorld(cursor, viewport))
   })
 
@@ -34,7 +34,25 @@ describe('canvas coordinate transforms', () => {
   })
 
   it('clamps fit zoom to the supported minimum and maximum', () => {
-    expect(fitBounds({ x: 0, y: 0, w: 10000, h: 10000 }, 400, 300).scale).toBe(0.25)
-    expect(fitBounds({ x: 0, y: 0, w: 1, h: 1 }, 400, 300).scale).toBe(3)
+    expect(fitBounds({ x: 0, y: 0, w: 100000, h: 100000 }, 400, 300).scale).toBe(0.1)
+    expect(fitBounds({ x: 0, y: 0, w: 1, h: 1 }, 400, 300).scale).toBe(4)
+  })
+
+  it('steps through preset zoom levels', () => {
+    expect(nextZoomStep(1, 1)).toBe(1.25)
+    expect(nextZoomStep(1, -1)).toBe(0.75)
+    expect(nextZoomStep(1.1, -1)).toBe(1)
+    expect(nextZoomStep(4, 1)).toBe(4)
+    expect(nextZoomStep(0.1, -1)).toBe(0.1)
+  })
+
+  it('pans on trackpad scrolls and zooms on pinch or mouse wheel notches', () => {
+    const base = { deltaX: 0, deltaY: 0, deltaMode: 0, ctrlKey: false, metaKey: false, shiftKey: false }
+    expect(readWheel({ ...base, deltaX: 4, deltaY: 12 })).toEqual({ kind: 'pan', dx: -4, dy: -12 })
+    expect(readWheel({ ...base, deltaY: 100 })).toEqual({ kind: 'zoom', factor: 1 / 1.1 })
+    expect(readWheel({ ...base, deltaY: -3, deltaMode: 1 }).kind).toBe('zoom')
+    const pinch = readWheel({ ...base, deltaY: -8, ctrlKey: true })
+    expect(pinch.kind === 'zoom' && pinch.factor).toBeGreaterThan(1)
+    expect(readWheel({ ...base, deltaY: 100, shiftKey: true })).toEqual({ kind: 'pan', dx: -100, dy: 0 })
   })
 })
