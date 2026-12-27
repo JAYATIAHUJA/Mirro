@@ -1,6 +1,6 @@
-import type { CanvasObject, ConnectorObject } from '../board/model'
+import type { BoxObject, CanvasObject, ConnectorObject, ShapeKind } from '../board/model'
 import type { WorldPoint } from '../board/geometry'
-import { makeBox } from './sharedDocument'
+import { isShapeKind, makeBox } from '../board/shapes'
 
 type Column = readonly [title: string, prompt: string, fill?: string]
 
@@ -39,13 +39,15 @@ function quadrants(items: readonly Column[], center: WorldPoint): CanvasObject[]
   })
 }
 
-type Node = readonly [shape: 'sticky' | 'rectangle' | 'ellipse', text: string, dx: number, dy: number, fill?: string]
+type Node = readonly [shape: 'sticky' | 'ellipse' | ShapeKind, text: string, dx: number, dy: number, fill?: string]
 
 function diagram(nodes: readonly Node[], edges: readonly (readonly [number, number, boolean?])[], center: WorldPoint): CanvasObject[] {
-  const boxes = nodes.flatMap(([shape, text, dx, dy, fill]) => {
-    const box = makeBox(shape, { x: center.x + dx, y: center.y + dy }, text)
-    if (!box || box.type === 'connector' || box.type === 'text' || box.type === 'frame') return []
-    return [{ ...box, textAlign: 'center' as const, ...(shape === 'sticky' ? {} : { w: 200, h: 96 }), ...(fill ? { fill } : {}) }]
+  const boxes = nodes.flatMap(([shape, text, dx, dy, fill]): BoxObject[] => {
+    const point = { x: center.x + dx, y: center.y + dy }
+    const box = shape === 'sticky' ? makeBox('sticky', point, text)
+      : makeBox(isShapeKind(shape) ? 'rectangle' : shape, point, text, { w: 200, h: 96, ...(isShapeKind(shape) ? { shape } : {}) })
+    if (!box || box.type === 'text' || box.type === 'frame') return []
+    return [{ ...box, textAlign: 'center' as const, ...(fill ? { fill } : {}) }]
   })
   const lines = edges.flatMap(([from, to, arrow = true]): ConnectorObject[] => {
     const a = boxes[from], b = boxes[to]
@@ -133,14 +135,14 @@ export const TEMPLATES: readonly BoardTemplate[] = [
     ], center) },
   { id: 'flowchart', name: 'Flowchart', category: 'Diagrams', description: 'Start, steps, a decision, and an end.',
     build: center => diagram([
-      ['ellipse', 'Start', -620, -48, '#d8e6d6'], ['rectangle', 'Step', -340, -48], ['rectangle', 'Decision?', -60, -48, '#f6e8b6'],
-      ['rectangle', 'Yes path', 220, -200], ['rectangle', 'No path', 220, 104], ['ellipse', 'End', 500, -48, '#f2d1c9'],
+      ['pill', 'Start', -620, -48, '#d8e6d6'], ['rounded', 'Step', -340, -48], ['diamond', 'Decision?', -60, -48, '#f6e8b6'],
+      ['rounded', 'Yes path', 220, -200], ['rounded', 'No path', 220, 104], ['pill', 'End', 500, -48, '#f2d1c9'],
     ], [[0, 1], [1, 2], [2, 3], [2, 4], [3, 5], [4, 5]], center) },
   { id: 'architecture', name: 'System design', category: 'Diagrams', description: 'Client, API, workers, and data stores.',
     build: center => diagram([
-      ['rectangle', 'Web client', -560, -48, '#d2e5ef'], ['rectangle', 'API gateway', -260, -48],
-      ['rectangle', 'Service', 40, -200], ['rectangle', 'Worker queue', 40, 104],
-      ['ellipse', 'Database', 340, -200, '#ddd8f2'], ['ellipse', 'Cache', 340, 104, '#fbd3a6'],
+      ['rounded', 'Web client', -560, -48, '#d2e5ef'], ['hexagon', 'API gateway', -260, -48],
+      ['rectangle', 'Service', 40, -200], ['parallelogram', 'Worker queue', 40, 104],
+      ['cylinder', 'Database', 340, -200, '#ddd8f2'], ['cylinder', 'Cache', 340, 104, '#fbd3a6'],
     ], [[0, 1], [1, 2], [1, 3], [2, 4], [2, 5], [3, 4]], center) },
 ]
 

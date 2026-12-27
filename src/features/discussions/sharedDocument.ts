@@ -1,7 +1,6 @@
 import * as Y from 'yjs'
 import { boardReducer, getMovementIds, type BoardAction, type CanvasObject } from '../board/model'
-import { getConnectorPoints, type WorldPoint } from '../board/geometry'
-import type { Tool } from '../board/BoardToolbar'
+import { getConnectorPoints } from '../board/geometry'
 
 const defaults = {
   fill: '#f6e8b6', stroke: '#a8a1b7', strokeWidth: 1, textColor: '#28272e',
@@ -93,16 +92,4 @@ export function editSharedObjects(doc: Y.Doc, action: BoardAction) {
   }, editorOrigin)
 }
 
-export function makeBox(tool: Tool, point: WorldPoint, text?: string): CanvasObject | undefined {
-  const id = crypto.randomUUID()
-  const x = limit(point.x), y = limit(point.y)
-  const style = { textColor: defaults.textColor, fontSize: 15, textAlign: 'left' as const }
-  const outline = { fill: '#fffefa', stroke: '#aaa6b4', strokeWidth: 1 }
-  switch (tool) {
-    case 'sticky': return { ...style, id, type: tool, x, y, w: 220, h: 160, text: text ?? '', fill: defaults.fill, stroke: '#e5d7a8', strokeWidth: 1 }
-    case 'rectangle':
-    case 'ellipse': return { ...style, ...outline, id, type: tool, x, y, w: 180, h: 120, text: text ?? '' }
-    case 'text': return { ...style, id, type: tool, x, y, w: 240, h: 64, text: text ?? 'Text', fontSize: 20 }
-    case 'frame': return { ...style, ...outline, id, type: tool, x, y, w: 480, h: 320, text: text ?? 'Frame' }
-  }
-}
+export { makeBox } from '../board/shapes'

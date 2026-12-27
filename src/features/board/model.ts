@@ -5,6 +5,10 @@ export const MIN_OBJECT_SIZE = 24
 
 export type TextAlign = 'left' | 'center' | 'right'
 export type ArrowHead = 'none' | 'end'
+export type StrokeStyle = 'solid' | 'dashed' | 'dotted'
+export type ShapeKind =
+  | 'rectangle' | 'rounded' | 'pill' | 'diamond' | 'triangle' | 'hexagon'
+  | 'parallelogram' | 'cylinder' | 'document' | 'star' | 'arrow' | 'speech'
 
 export const COLOR_SWATCHES = [
   { name: 'Butter', value: '#f6e8b6' },
@@ -59,6 +63,7 @@ export interface FillStyle {
   fill: string
   stroke: string
   strokeWidth: number
+  strokeStyle?: StrokeStyle
 }
 
 export interface StickyNoteObject extends BoxObjectBase, TextStyle, FillStyle {
@@ -67,6 +72,8 @@ export interface StickyNoteObject extends BoxObjectBase, TextStyle, FillStyle {
 
 export interface RectangleObject extends BoxObjectBase, TextStyle, FillStyle {
   type: 'rectangle'
+  /** Outline drawn inside the box; absent means a plain rectangle. */
+  shape?: ShapeKind
 }
 
 export interface EllipseObject extends BoxObjectBase, TextStyle, FillStyle {
@@ -103,6 +110,7 @@ export interface ConnectorObject extends CanvasObjectBase {
   end: ConnectorEndpoint
   stroke: string
   strokeWidth: number
+  strokeStyle?: StrokeStyle
   arrowHead: ArrowHead
 }
 
@@ -128,6 +136,8 @@ export interface ObjectStylePatch {
   fontSize?: number
   textAlign?: TextAlign
   arrowHead?: ArrowHead
+  strokeStyle?: StrokeStyle
+  shape?: ShapeKind
 }
 
 export type BoardAction =
@@ -363,20 +373,18 @@ function changeLayerOrder(
 }
 
 function applyStyle(object: CanvasObject, style: ObjectStylePatch): CanvasObject {
+  const strokeStyle = style.strokeStyle ? { strokeStyle: style.strokeStyle } : {}
   switch (object.type) {
-    case 'sticky':
     case 'rectangle':
+      return {
+        ...applyFillStyle(object, style),
+        ...strokeStyle,
+        ...(style.shape ? { shape: style.shape } : {}),
+      }
+    case 'sticky':
     case 'ellipse':
     case 'frame':
-      return {
-        ...object,
-        fill: style.fill ?? object.fill,
-        stroke: style.stroke ?? object.stroke,
-        strokeWidth: style.strokeWidth ?? object.strokeWidth,
-        textColor: style.textColor ?? object.textColor,
-        fontSize: style.fontSize ?? object.fontSize,
-        textAlign: style.textAlign ?? object.textAlign,
-      }
+      return { ...applyFillStyle(object, style), ...strokeStyle }
     case 'text':
       return {
         ...object,
@@ -387,10 +395,23 @@ function applyStyle(object: CanvasObject, style: ObjectStylePatch): CanvasObject
     case 'connector':
       return {
         ...object,
+        ...strokeStyle,
         stroke: style.stroke ?? object.stroke,
         strokeWidth: style.strokeWidth ?? object.strokeWidth,
         arrowHead: style.arrowHead ?? object.arrowHead,
       }
+  }
+}
+
+function applyFillStyle<T extends StickyNoteObject | RectangleObject | EllipseObject | FrameObject>(object: T, style: ObjectStylePatch): T {
+  return {
+    ...object,
+    fill: style.fill ?? object.fill,
+    stroke: style.stroke ?? object.stroke,
+    strokeWidth: style.strokeWidth ?? object.strokeWidth,
+    textColor: style.textColor ?? object.textColor,
+    fontSize: style.fontSize ?? object.fontSize,
+    textAlign: style.textAlign ?? object.textAlign,
   }
 }
 

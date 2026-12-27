@@ -1,7 +1,8 @@
 import * as Y from 'yjs'
 
 const types = ['sticky', 'rect', 'ellipse', 'text', 'connector', 'frame']
-const styles = ['fill', 'stroke', 'strokeWidth', 'textColor', 'fontSize', 'textAlign', 'arrowHead']
+const styles = ['fill', 'stroke', 'strokeWidth', 'textColor', 'fontSize', 'textAlign', 'arrowHead', 'strokeStyle', 'shape']
+const shapeKinds = ['rectangle', 'rounded', 'pill', 'diamond', 'triangle', 'hexagon', 'parallelogram', 'cylinder', 'document', 'star', 'arrow', 'speech']
 const boxes = ['x', 'y', 'w', 'h']
 const bounded = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= 1e7
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -45,6 +46,8 @@ function validate(value: unknown): asserts value is Record<string, unknown> & { 
     const valid = key === 'strokeWidth' || key === 'fontSize' ? bounded(item) && item >= 0 && item <= 512
       : key === 'textAlign' ? typeof item === 'string' && ['left', 'center', 'right'].includes(item)
       : key === 'arrowHead' ? typeof item === 'string' && ['none', 'end'].includes(item)
+      : key === 'strokeStyle' ? typeof item === 'string' && ['solid', 'dashed', 'dotted'].includes(item)
+      : key === 'shape' ? value.type === 'rect' && typeof item === 'string' && shapeKinds.includes(item)
       : typeof item === 'string' && /^#[\da-f]{6}$/i.test(item)
     if (!valid) throw new CanvasError(400)
   }

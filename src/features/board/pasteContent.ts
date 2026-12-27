@@ -1,6 +1,7 @@
 import { cloneClipboard, type BoardClipboard } from './boardOperations'
 import { getObjectBounds, type Bounds, type WorldPoint } from './geometry'
 import { isBoxObject, type BoardState, type CanvasObject, type ConnectorEndpoint } from './model'
+import { isShapeKind, isStrokeStyle } from './shapes'
 
 export const MIRRO_CLIPBOARD_TYPE = 'application/x-mirro+json'
 export const MAX_PASTED_NOTES = 60
@@ -47,7 +48,9 @@ function sanitize(raw: unknown): CanvasObject | null {
     return typeof value === 'string' && /^#[\da-f]{6}$/i.test(value)
   }).map(key => [key, item[key]]))
   const frameId = typeof item.frameId === 'string' ? { frameId: item.frameId } : {}
-  const base = { id: item.id, text: item.text.slice(0, 20_000), ...style }
+  const strokeStyle = isStrokeStyle(item.strokeStyle) ? { strokeStyle: item.strokeStyle } : {}
+  const shape = item.type === 'rectangle' && isShapeKind(item.shape) ? { shape: item.shape } : {}
+  const base = { id: item.id, text: item.text.slice(0, 20_000), ...style, ...strokeStyle, ...shape }
   if (item.type === 'connector') {
     if (!validEnd(item.start) || !validEnd(item.end)) return null
     return { stroke: '#5953c8', strokeWidth: 2, arrowHead: 'none', ...base, ...frameId, type: 'connector', start: item.start, end: item.end } as CanvasObject

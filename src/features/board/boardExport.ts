@@ -1,5 +1,6 @@
 import { buildCanvasScene } from './canvasScene'
 import type { CanvasObject } from './model'
+import { cornerRadius, dashPattern, isRectLike, objectTextArea, shapePath } from './shapes'
 
 const esc = (value: string) => [...value].filter(char => {
   const code = char.codePointAt(0)!
@@ -40,22 +41,28 @@ export function boardSvg(objects: CanvasObject[], title: string) {
       const arrow = object.arrowHead === 'end' && length > 0
         ? `<path d="M-10 -4 L0 0 L-10 4 Z" fill="${stroke}" transform="translate(${b.x} ${b.y}) rotate(${Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI})"/>` : ''
       const label = object.text ? `<text x="${(a.x + b.x) / 2}" y="${(a.y + b.y) / 2 - 7}" text-anchor="middle" fill="${stroke}" font-size="14" style="paint-order:stroke;stroke:white;stroke-width:3">${esc(object.text)}</text>` : ''
-      return `<g><line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${stroke}" stroke-width="${object.strokeWidth}"/>${arrow}${label}</g>`
+      const dash = dashPattern(object.strokeStyle, object.strokeWidth)
+      const dashed = dash ? ` stroke-dasharray="${dash.join(' ')}" stroke-linecap="round"` : ''
+      return `<g><line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${stroke}" stroke-width="${object.strokeWidth}"${dashed}/>${arrow}${label}</g>`
     }
     const { x, y, w, h } = object
+    const dash = object.type !== 'text' ? dashPattern(object.strokeStyle, object.strokeWidth) : undefined
     const style = object.type !== 'text'
-      ? `fill="${color(object.fill, '#fffefa')}" stroke="${color(object.stroke)}" stroke-width="${object.strokeWidth}"` : ''
+      ? `fill="${color(object.fill, '#fffefa')}" stroke="${color(object.stroke)}" stroke-width="${object.strokeWidth}"` +
+        (dash ? ` stroke-dasharray="${dash.join(' ')}" stroke-linecap="round"` : '') : ''
     const box = object.type === 'ellipse' ? `<ellipse cx="${x + w / 2}" cy="${y + h / 2}" rx="${w / 2}" ry="${h / 2}" ${style}/>`
-      : object.type !== 'text' ? `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="5" ${style}/>` : ''
+      : object.type === 'rectangle' && !isRectLike(object.shape) ? `<path transform="translate(${x} ${y})" d="${shapePath(object.shape, w, h)}" ${style}/>`
+      : object.type !== 'text' ? `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${object.type === 'rectangle' && object.shape ? cornerRadius(object.shape, w, h) : 5}" ${style}/>` : ''
     const fs = Math.max(1, object.fontSize), lineHeight = fs * 1.25
-    const textHeight = object.type === 'frame' ? Math.min(34, h) : h
+    const area = object.type === 'rectangle' ? objectTextArea(object) : { x: 10, y: 8, w: w - 20, h: object.type === 'frame' ? Math.min(34, h) - 8 : h - 8 }
     const anchor = object.textAlign === 'right' ? 'end' : object.textAlign === 'center' ? 'middle' : 'start'
-    const tx = anchor === 'middle' ? x + w / 2 : anchor === 'end' ? x + w - 10 : x + 10
-    const lines = wrap(object.text, Math.max(1, Math.floor((w - 20) / (fs * .62))))
-      .slice(0, Math.ceil(textHeight / lineHeight))
-    return `<g>${box}<clipPath id="clip${i}"><rect x="${x}" y="${y}" width="${w}" height="${textHeight}"/></clipPath>` +
+    const tx = x + area.x + (anchor === 'middle' ? area.w / 2 : anchor === 'end' ? area.w : 0)
+    const lines = wrap(object.text, Math.max(1, Math.floor(area.w / (fs * .62))))
+      .slice(0, Math.max(1, Math.floor(area.h / lineHeight)))
+    const ty = object.type === 'rectangle' ? y + area.y + Math.max(0, (area.h - lines.length * lineHeight) / 2) : y + area.y
+    return `<g>${box}<clipPath id="clip${i}"><rect x="${x}" y="${y}" width="${w}" height="${object.type === 'frame' ? Math.min(34, h) : h}"/></clipPath>` +
       `<g clip-path="url(#clip${i})"><text fill="${color(object.textColor)}" font-size="${fs}" text-anchor="${anchor}">` +
-      lines.map((line, n) => `<tspan x="${tx}" y="${y + 8 + fs + n * lineHeight}">${esc(line)}</tspan>`).join('') + '</text></g></g>'
+      lines.map((line, n) => `<tspan x="${tx}" y="${ty + fs + n * lineHeight}">${esc(line)}</tspan>`).join('') + '</text></g></g>'
   }).join('')
   return { width, height, svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${x} ${y} ${w} ${h}" font-family="sans-serif"><title>${esc(title)}</title><rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#ffffff"/>${content}</svg>` }
 }

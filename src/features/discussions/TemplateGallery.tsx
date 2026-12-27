@@ -3,6 +3,7 @@ import { Icon } from '../../components/Icon'
 import { getConnectorPoints } from '../board/geometry'
 import { isBoxObject } from '../board/model'
 import { boundsOf } from '../board/pasteContent'
+import { cornerRadius, isRectLike, shapePath } from '../board/shapes'
 import { TEMPLATE_CATEGORIES, TEMPLATES, type BoardTemplate, type TemplateCategory } from './boardTemplates'
 
 function TemplatePreview({ template }: { template: BoardTemplate }) {
@@ -20,9 +21,12 @@ function TemplatePreview({ template }: { template: BoardTemplate }) {
         }
         if (object.type === 'text') return null
         const common = { fill: object.fill, stroke: object.type === 'frame' ? '#c9c4d6' : 'none', strokeWidth: 6 }
-        return object.type === 'ellipse'
-          ? <ellipse key={object.id} {...common} cx={object.x + object.w / 2} cy={object.y + object.h / 2} rx={object.w / 2} ry={object.h / 2} />
-          : <rect key={object.id} {...common} height={object.h} rx={object.type === 'sticky' ? 8 : 12} width={object.w} x={object.x} y={object.y} />
+        if (object.type === 'ellipse') return <ellipse key={object.id} {...common} cx={object.x + object.w / 2} cy={object.y + object.h / 2} rx={object.w / 2} ry={object.h / 2} />
+        if (object.type === 'rectangle' && !isRectLike(object.shape)) {
+          return <path key={object.id} {...common} d={shapePath(object.shape, object.w, object.h)} stroke="#b9b3cc" transform={`translate(${object.x} ${object.y})`} />
+        }
+        const radius = object.type === 'sticky' ? 8 : object.type === 'rectangle' ? cornerRadius(object.shape, object.w, object.h) : 12
+        return <rect key={object.id} {...common} height={object.h} rx={radius} width={object.w} x={object.x} y={object.y} />
       })}
     </svg>
   )
