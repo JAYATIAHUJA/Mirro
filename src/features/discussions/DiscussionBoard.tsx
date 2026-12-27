@@ -489,7 +489,7 @@ function WorkspaceBoard({ initialBoard, user }: { initialBoard: Board; user: Use
           }} onCreateConnector={(start, end, arrow) => {
             const id = crypto.randomUUID()
             edit({ type: 'object/added', object: { id, type: 'connector', text: '', start, end,
-              stroke: '#5953c8', strokeWidth: 2, arrowHead: arrow ? 'end' : 'none' } })
+              stroke: '#5953c8', strokeWidth: 2, arrowHead: arrow ? 'end' : 'none', routing: 'elbow' } })
             setTool('select')
             return id
           }} onMoveObjects={(ids, dx, dy) => edit({ type: 'objects/moved', ids, dx, dy })}

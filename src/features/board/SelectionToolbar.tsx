@@ -5,6 +5,9 @@ import type { Bounds } from './geometry'
 import { COLOR_SWATCHES, isBoxObject, MIN_OBJECT_SIZE, TEXT_COLORS, type CanvasObject, type ObjectStylePatch, type ShapeKind } from './model'
 import { ARRANGE_COMMANDS, arrangeable, type ArrangeCommand } from './layoutTools'
 import { SHAPE_KINDS, shapeLabel, STROKE_STYLES } from './shapes'
+import { CONNECTOR_ROUTINGS } from './connectorRoute'
+
+const ROUTING_GLYPHS = { straight: 'M3 13 L25 3', elbow: 'M3 13 H12 Q14 13 14 11 V5 Q14 3 16 3 H25', curved: 'M3 13 C14 13 14 3 25 3' } as const
 import { ShapeGlyph } from './ShapeGlyph'
 import type { IconName } from '../../components/Icon'
 import { placeSelectionToolbar } from './selectionPlacement'
@@ -139,6 +142,7 @@ export function SelectionToolbar({
   const fontSize = shared(texts.map(item => item.fontSize))
   const textAlign = shared(texts.map(item => item.textAlign))
   const arrow = connectors.length > 0 && connectors.every(item => item.arrowHead === 'end')
+  const routing = shared(connectors.map(item => item.routing ?? 'straight'))
   const strokeStyle = shared(strokes.map(item => item.strokeStyle ?? 'solid'))
   const rectangles = objects.filter(item => item.type === 'rectangle')
   const shape: ShapeKind | undefined = rectangles.length === objects.length ? shared(rectangles.map(item => item.shape ?? 'rectangle')) : undefined
@@ -209,6 +213,20 @@ export function SelectionToolbar({
                   </button>
                 ))}
               </div>
+              {connectors.length > 0 && (
+                <>
+                  <span className="editor-field-label">Route</span>
+                  <div aria-label="Line route" className="editor-segmented" role="group">
+                    {CONNECTOR_ROUTINGS.map(({ routing: value, label }) => (
+                      <button aria-pressed={routing === value} key={value} onClick={() => onChange({ routing: value })} type="button">
+                        <svg aria-hidden="true" viewBox="0 0 28 16"><path d={ROUTING_GLYPHS[value]} fill="none" stroke="currentColor"
+                          strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" /></svg>
+                        <span>{label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
             </div>
           )}
         </EditorPopover>

@@ -5,6 +5,7 @@ import {
   type CanvasObject,
 } from './model'
 import { isShapeKind, isStrokeStyle } from './shapes'
+import { isConnectorRouting } from './connectorRoute'
 
 const STORAGE_KEY = 'mirro.board.v2'
 const LEGACY_STORAGE_KEY = 'mirro.board.v1'
@@ -102,6 +103,7 @@ function isCanvasObject(value: unknown): value is CanvasObject {
       value.strokeWidth > 0 &&
       (value.arrowHead === 'none' || value.arrowHead === 'end') &&
       (value.strokeStyle === undefined || isStrokeStyle(value.strokeStyle)) &&
+      (value.routing === undefined || isConnectorRouting(value.routing)) &&
       (value.frameId === undefined || typeof value.frameId === 'string')
     )
   }

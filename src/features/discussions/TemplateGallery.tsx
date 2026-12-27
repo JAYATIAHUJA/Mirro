@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Icon } from '../../components/Icon'
-import { getConnectorPoints } from '../board/geometry'
+import { buildCanvasScene } from '../board/canvasScene'
+import { routeConnector } from '../board/connectorRoute'
 import { isBoxObject } from '../board/model'
 import { boundsOf } from '../board/pasteContent'
 import { cornerRadius, isRectLike, shapePath } from '../board/shapes'
@@ -8,6 +9,7 @@ import { TEMPLATE_CATEGORIES, TEMPLATES, type BoardTemplate, type TemplateCatego
 
 function TemplatePreview({ template }: { template: BoardTemplate }) {
   const objects = useMemo(() => template.build({ x: 0, y: 0 }), [template])
+  const scene = useMemo(() => buildCanvasScene(objects), [objects])
   const bounds = boundsOf(objects, objects)
   if (!bounds) return null
   const pad = 24
@@ -16,8 +18,9 @@ function TemplatePreview({ template }: { template: BoardTemplate }) {
       viewBox={`${bounds.x - pad} ${bounds.y - pad} ${bounds.w + pad * 2} ${bounds.h + pad * 2}`}>
       {objects.map(object => {
         if (!isBoxObject(object)) {
-          const [a, b] = getConnectorPoints(object, objects)
-          return <line key={object.id} stroke="#8d86c9" strokeWidth={6} x1={a.x} x2={b.x} y1={a.y} y2={b.y} />
+          const { start, end, headings } = scene.lines.get(object.id)!
+          return <path d={routeConnector(object.routing, start, end, headings[0], headings[1]).d} fill="none" key={object.id}
+            stroke="#8d86c9" strokeLinejoin="round" strokeWidth={6} />
         }
         if (object.type === 'text') return null
         const common = { fill: object.fill, stroke: object.type === 'frame' ? '#c9c4d6' : 'none', strokeWidth: 6 }

@@ -1,11 +1,13 @@
 import { getConnectorBounds, getConnectorPoints, getEndpointPoint, type Bounds, type WorldPoint } from './geometry'
 import { FRAME_HEADER_HEIGHT, isBoxObject, type BoxObject, type CanvasObject, type ConnectorEndpoint, type ConnectorObject } from './model'
 import type { Viewport } from './coordinates'
+import { endpointHeading, type Heading } from './connectorRoute'
 
 export interface ConnectorGeometry {
   start: WorldPoint
   end: WorldPoint
   bounds: Bounds
+  headings: readonly [Heading, Heading]
 }
 
 export interface DragPreview {
@@ -28,7 +30,8 @@ export function buildCanvasScene(objects: CanvasObject[]) {
   for (const object of content) {
     if (object.type !== 'connector') continue
     const [start, end] = getConnectorPoints(object, targets)
-    lines.set(object.id, { start, end, bounds: getConnectorBounds(start, end) })
+    const headings = [endpointHeading(object.start, targets), endpointHeading(object.end, targets)] as const
+    lines.set(object.id, { start, end, bounds: getConnectorBounds(start, end), headings })
   }
   return { targets, frames, content, lines }
 }
@@ -59,7 +62,7 @@ export function getPreviewConnectorGeometry(
   const bounds = movingLine && drag
     ? { ...base.bounds, x: base.bounds.x + drag.dx, y: base.bounds.y + drag.dy }
     : getConnectorBounds(start, end)
-  return { start, end, bounds }
+  return { start, end, bounds, headings: base.headings }
 }
 
 export function getCanvasView(viewport: Viewport, width: number, height: number): Bounds {

@@ -122,6 +122,7 @@ export default function App({ document }: { document: BoardDocument }) {
         stroke: '#5953c8',
         strokeWidth: 2,
         arrowHead: arrow ? 'end' : 'none',
+        routing: 'elbow',
       },
     })
     return id

@@ -2,6 +2,7 @@ import { cloneClipboard, type BoardClipboard } from './boardOperations'
 import { getObjectBounds, type Bounds, type WorldPoint } from './geometry'
 import { isBoxObject, type BoardState, type CanvasObject, type ConnectorEndpoint } from './model'
 import { isShapeKind, isStrokeStyle } from './shapes'
+import { isConnectorRouting } from './connectorRoute'
 
 export const MIRRO_CLIPBOARD_TYPE = 'application/x-mirro+json'
 export const MAX_PASTED_NOTES = 60
@@ -53,7 +54,8 @@ function sanitize(raw: unknown): CanvasObject | null {
   const base = { id: item.id, text: item.text.slice(0, 20_000), ...style, ...strokeStyle, ...shape }
   if (item.type === 'connector') {
     if (!validEnd(item.start) || !validEnd(item.end)) return null
-    return { stroke: '#5953c8', strokeWidth: 2, arrowHead: 'none', ...base, ...frameId, type: 'connector', start: item.start, end: item.end } as CanvasObject
+    const routing = isConnectorRouting(item.routing) ? { routing: item.routing } : {}
+    return { stroke: '#5953c8', strokeWidth: 2, arrowHead: 'none', ...base, ...frameId, ...routing, type: 'connector', start: item.start, end: item.end } as CanvasObject
   }
   if (!boxTypes.includes(item.type as string) || ![item.x, item.y, item.w, item.h].every(finite) || !(Number(item.w) > 0) || !(Number(item.h) > 0)) return null
   return {

@@ -1,6 +1,7 @@
 import { buildCanvasScene } from './canvasScene'
 import type { CanvasObject } from './model'
 import { cornerRadius, dashPattern, isRectLike, objectTextArea, shapePath } from './shapes'
+import { routeConnector } from './connectorRoute'
 
 const esc = (value: string) => [...value].filter(char => {
   const code = char.codePointAt(0)!
@@ -35,15 +36,18 @@ export function boardSvg(objects: CanvasObject[], title: string) {
   const width = Math.max(1, Math.ceil(w * scale)), height = Math.max(1, Math.ceil(h * scale))
   const content = [...scene.frames, ...scene.content].map((object, i) => {
     if (object.type === 'connector') {
-      const { start: a, end: b } = scene.lines.get(object.id)!
+      const { start: a, end: b, headings } = scene.lines.get(object.id)!
       const stroke = color(object.stroke)
+      const route = routeConnector(object.routing, a, b, headings[0], headings[1])
       const length = Math.hypot(b.x - a.x, b.y - a.y)
+      const head = 8 + object.strokeWidth * 2, half = (7 + object.strokeWidth * 1.6) / 2
       const arrow = object.arrowHead === 'end' && length > 0
-        ? `<path d="M-10 -4 L0 0 L-10 4 Z" fill="${stroke}" transform="translate(${b.x} ${b.y}) rotate(${Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI})"/>` : ''
-      const label = object.text ? `<text x="${(a.x + b.x) / 2}" y="${(a.y + b.y) / 2 - 7}" text-anchor="middle" fill="${stroke}" font-size="14" style="paint-order:stroke;stroke:white;stroke-width:3">${esc(object.text)}</text>` : ''
+        ? `<path d="M${object.strokeWidth / 2} 0 L${-head} ${-half} L${-head * 0.82} 0 L${-head} ${half} Z" fill="${stroke}" stroke="${stroke}" stroke-linejoin="round" transform="translate(${route.tip.x} ${route.tip.y}) rotate(${route.angle})"/>` : ''
+      const labelWidth = Math.min(200, object.text.length * 7.4 + 18)
+      const label = object.text ? `<rect x="${route.mid.x - labelWidth / 2}" y="${route.mid.y - 12}" width="${labelWidth}" height="24" rx="6" fill="#fffdf8" stroke="#e4ddd0"/><text x="${route.mid.x}" y="${route.mid.y + 4.5}" text-anchor="middle" fill="#3b3550" font-size="13">${esc(object.text)}</text>` : ''
       const dash = dashPattern(object.strokeStyle, object.strokeWidth)
-      const dashed = dash ? ` stroke-dasharray="${dash.join(' ')}" stroke-linecap="round"` : ''
-      return `<g><line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${stroke}" stroke-width="${object.strokeWidth}"${dashed}/>${arrow}${label}</g>`
+      const dashed = dash ? ` stroke-dasharray="${dash.join(' ')}"` : ''
+      return `<g><path d="${route.d}" fill="none" stroke="${stroke}" stroke-width="${object.strokeWidth}" stroke-linecap="round" stroke-linejoin="round"${dashed}/>${arrow}${label}</g>`
     }
     const { x, y, w, h } = object
     const dash = object.type !== 'text' ? dashPattern(object.strokeStyle, object.strokeWidth) : undefined

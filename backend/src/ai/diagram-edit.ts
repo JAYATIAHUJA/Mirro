@@ -76,7 +76,7 @@ export function layoutDiagram(diagram: Diagram, jobId: string, existing: Project
     ...diagram.edges.map((edge, i) => {
       const from = nodes.get(edge.from)!, to = nodes.get(edge.to)!
       const [start, end] = anchors(from, to)
-      return { id: `${frameId}-e${i}`, type: 'connector', text: edge.label, arrowHead: 'end', frameId,
+      return { id: `${frameId}-e${i}`, type: 'connector', text: edge.label, arrowHead: 'end', routing: 'elbow', frameId,
         start: { kind: 'bound', targetId: from.id, anchor: start },
         end: { kind: 'bound', targetId: to.id, anchor: end } }
     }),

@@ -18,7 +18,7 @@ const note = (id: string, x: number, y: number, text: string, fill = '#f6e8b6', 
 const box = (id: string, x: number, y: number, text: string): Item =>
   ({ id, type: 'rect', x, y, w: 180, h: 90, text, fill: '#eef0ff', stroke: '#5953c8' })
 const link = (id: string, from: string, to: string, text = ''): Item => ({
-  id, type: 'connector', text, arrowHead: 'end', stroke: '#5953c8', strokeWidth: 2,
+  id, type: 'connector', text, arrowHead: 'end', routing: 'elbow', stroke: '#5953c8', strokeWidth: 2,
   start: { kind: 'bound', targetId: from, anchor: { u: 1, v: 0.5 } },
   end: { kind: 'bound', targetId: to, anchor: { u: 0, v: 0.5 } },
 })

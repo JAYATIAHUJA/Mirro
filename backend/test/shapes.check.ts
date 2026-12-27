@@ -23,4 +23,8 @@ test('shapes and border patterns are validated', () => {
   patchObject(doc, 'diamond', { shape: 'cylinder', strokeStyle: 'solid' })
   assert.equal(project(doc).find(object => object.id === 'diamond')?.shape, 'cylinder')
   assert.throws(() => patchObject(doc, 'diamond', { shape: 'blob' }), { statusCode: 400 })
+  patchObject(doc, 'line', { routing: 'elbow' })
+  assert.equal(project(doc).find(object => object.id === 'line')?.routing, 'elbow')
+  assert.throws(() => patchObject(doc, 'line', { routing: 'zigzag' }), { statusCode: 400 })
+  assert.throws(() => patchObject(doc, 'diamond', { routing: 'curved' }), { statusCode: 400 })
 })

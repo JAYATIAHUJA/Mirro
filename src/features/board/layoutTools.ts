@@ -32,7 +32,7 @@ export function connectedCopy(source: BoxObject, side: Side, objects: readonly C
   }
   const copy = { ...style, id: crypto.randomUUID(), text: '', x, y } as BoxObject
   const connector: ConnectorObject = {
-    id: crypto.randomUUID(), type: 'connector', text: '', stroke: '#5953c8', strokeWidth: 2, arrowHead: 'end',
+    id: crypto.randomUUID(), type: 'connector', text: '', stroke: '#5953c8', strokeWidth: 2, arrowHead: 'end', routing: 'elbow',
     start: { kind: 'bound', targetId: source.id, anchor: SIDE_ANCHORS[side] },
     end: { kind: 'bound', targetId: copy.id, anchor: SIDE_ANCHORS[OPPOSITE[side]] },
   }

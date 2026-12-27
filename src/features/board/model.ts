@@ -6,6 +6,7 @@ export const MIN_OBJECT_SIZE = 24
 export type TextAlign = 'left' | 'center' | 'right'
 export type ArrowHead = 'none' | 'end'
 export type StrokeStyle = 'solid' | 'dashed' | 'dotted'
+export type ConnectorRouting = 'straight' | 'elbow' | 'curved'
 export type ShapeKind =
   | 'rectangle' | 'rounded' | 'pill' | 'diamond' | 'triangle' | 'hexagon'
   | 'parallelogram' | 'cylinder' | 'document' | 'star' | 'arrow' | 'speech'
@@ -112,6 +113,8 @@ export interface ConnectorObject extends CanvasObjectBase {
   strokeWidth: number
   strokeStyle?: StrokeStyle
   arrowHead: ArrowHead
+  /** Absent means straight, which is how connectors were drawn before routing existed. */
+  routing?: ConnectorRouting
 }
 
 export type BoxObject =
@@ -138,6 +141,7 @@ export interface ObjectStylePatch {
   arrowHead?: ArrowHead
   strokeStyle?: StrokeStyle
   shape?: ShapeKind
+  routing?: ConnectorRouting
 }
 
 export type BoardAction =
@@ -399,6 +403,7 @@ function applyStyle(object: CanvasObject, style: ObjectStylePatch): CanvasObject
         stroke: style.stroke ?? object.stroke,
         strokeWidth: style.strokeWidth ?? object.strokeWidth,
         arrowHead: style.arrowHead ?? object.arrowHead,
+        ...(style.routing ? { routing: style.routing } : {}),
       }
   }
 }

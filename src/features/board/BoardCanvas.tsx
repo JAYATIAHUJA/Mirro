@@ -1,6 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import {
-  Arrow,
   Circle,
   Ellipse,
   Group,
@@ -40,6 +39,7 @@ import type { Tool } from './BoardToolbar'
 import { clickBounds, cornerRadius, dashPattern, dragBounds, isBoxTool, isRectLike, objectTextArea, placesOnClick, shapePath } from './shapes'
 import { canQuickConnect, SIDE_ANCHORS, SIDES, snapMove, snapTargets, type Side, type SnapGuide, type SnapTargets } from './layoutTools'
 import type { ShapeKind } from './model'
+import { routeConnector } from './connectorRoute'
 
 const OBJECT_TEXT_INSET = 14
 const CONNECTOR_BIND_DISTANCE = 24
@@ -964,6 +964,13 @@ const CanvasConnector = memo(function CanvasConnector({
     endPoint.x - connectorBounds.x,
     endPoint.y - connectorBounds.y,
   ]
+  const route = routeConnector(connector.routing, { x: points[0]!, y: points[1]! }, { x: points[2]!, y: points[3]! },
+    previewEndpoint?.endpointName === 'start' ? null : geometry.headings[0],
+    previewEndpoint?.endpointName === 'end' ? null : geometry.headings[1])
+  const lineWidth = (selected ? connector.strokeWidth + 1 : hovered ? connector.strokeWidth + 0.5 : connector.strokeWidth) / viewportScale
+  const ink = emphasized ? SELECTION_INK : connector.stroke
+  const headLength = (8 + connector.strokeWidth * 2) / viewportScale
+  const headWidth = (7 + connector.strokeWidth * 1.6) / viewportScale
   const hitPadding = 12 / viewportScale
   const dash = dashPattern(connector.strokeStyle, connector.strokeWidth)?.map((value) => value / viewportScale)
   const finishBodyDrag = (event: KonvaEventObject<DragEvent>) => {
@@ -998,36 +1005,35 @@ const CanvasConnector = memo(function CanvasConnector({
       x={connectorBounds.x}
       y={connectorBounds.y}
     >
-      {connector.arrowHead === 'end' ? (
-        <Arrow
-          draggable={showHandles && activeTool === 'select' && !editing}
-          hitStrokeWidth={hitPadding}
-          onDragEnd={finishBodyDrag}
-          dash={dash}
-          lineCap="round"
-          pointerAtBeginning={false}
-          pointerLength={10 / viewportScale}
-          pointerWidth={9 / viewportScale}
-          points={points}
-          stroke={emphasized ? SELECTION_INK : connector.stroke}
-          strokeWidth={(selected ? connector.strokeWidth + 1 : hovered ? connector.strokeWidth + 0.5 : connector.strokeWidth) / viewportScale}
-        />
-      ) : (
+      <Path
+        dash={dash}
+        data={route.d}
+        draggable={showHandles && activeTool === 'select' && !editing}
+        hitStrokeWidth={hitPadding}
+        lineCap="round"
+        lineJoin="round"
+        onDragEnd={finishBodyDrag}
+        stroke={ink}
+        strokeWidth={lineWidth}
+      />
+      {connector.arrowHead === 'end' && (
         <Line
-          dash={dash}
-          draggable={showHandles && activeTool === 'select' && !editing}
-          hitStrokeWidth={hitPadding}
-          lineCap="round"
-          onDragEnd={finishBodyDrag}
-          points={points}
-          stroke={emphasized ? SELECTION_INK : connector.stroke}
-          strokeWidth={(selected ? connector.strokeWidth + 1 : hovered ? connector.strokeWidth + 0.5 : connector.strokeWidth) / viewportScale}
+          closed
+          fill={ink}
+          lineJoin="round"
+          listening={false}
+          points={[lineWidth / 2, 0, -headLength, -headWidth / 2, -headLength * 0.82, 0, -headLength, headWidth / 2]}
+          rotation={route.angle}
+          stroke={ink}
+          strokeWidth={1 / viewportScale}
+          x={route.tip.x}
+          y={route.tip.y}
         />
       )}
       {connector.text && (() => {
         const labelWidth = Math.min(200, connector.text.length * 7.4 + 18)
-        const cx = (points[0] + points[2]) / 2
-        const cy = (points[1] + points[3]) / 2
+        const cx = route.mid.x
+        const cy = route.mid.y
         return (
           <>
             <Rect cornerRadius={6} fill="#fffdf8" height={24} listening={false} shadowBlur={6} shadowColor="#2b2618"

@@ -61,7 +61,7 @@ test('templates are one undoable batch and SVG safely exports text, frames and b
     const { svg, width } = boardSvg(readSharedObjects(doc), '<&')
     expect(width).toBeGreaterThan(900)
     expect(svg).toContain('<title>&lt;&amp;</title>')
-    expect(svg).toContain('x2="900" y2="400"')
+    expect(svg).toMatch(/<path d="M[^"]* L900 400"/)
     expect(svg).toContain('&lt;script&gt;')
     expect(svg).not.toContain('<script>')
   } finally { undo.destroy(); doc.destroy() }
