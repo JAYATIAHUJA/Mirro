@@ -50,7 +50,7 @@ Every row links to the automated check that covers it. CI runs all of them on ea
 | Brief | What | Evidence |
 | --- | --- | --- |
 | Auth & roles | Accounts (Argon2id), workspaces, boards, owner/editor/commenter/viewer enforced on every HTTP route and WebSocket message, expiring share links | `backend/test/auth.check.ts`, `boards.check.ts`, `sharing.check.ts`, `seed.check.ts` |
-| Canvas | Infinite canvas with 10–400% zoom (pinch or Ctrl+wheel zooms, trackpad scroll pans, mouse wheel zooms), Shift+1 fit / Shift+2 selection, minimap; stickies, rectangles, ellipses, text, connectors, frames; multi-select styling toolbar (12 fills, custom colour, font size steps), corner-resizing text scales its font; layer order that syncs; system-clipboard copy/cut/paste at the cursor, pasted text lists become sticky grids; single-key tools and a `?` shortcut sheet; per-user undo/redo | `src/features/board/*.test.ts`, `bench/shared-browser.mjs`, `bench/ui-check.mjs` |
+| Canvas | Infinite canvas with 10–400% zoom (pinch or Ctrl+wheel zooms, trackpad scroll pans, mouse wheel zooms), Shift+1 fit / Shift+2 selection, minimap; stickies, text, connectors, frames, ellipses and a 12-shape library (rounded, pill, diamond, triangle, hexagon, parallelogram, cylinder, document, star, block arrow, speech bubble); click places a shape at its default size, drag draws it at any size (Shift equal sides, Alt from the centre) and typing starts straight away; "+" handles add a connected copy or drag out an arrow; smart guides snap edges and centres while dragging (hold Ctrl/⌘ to move freely); align, distribute and tidy a selection; change shape, solid/dashed/dotted borders and exact width and height from the selection toolbar; multi-select styling toolbar (12 fills, custom colour, font size steps), corner-resizing text scales its font; layer order that syncs; system-clipboard copy/cut/paste at the cursor, pasted text lists become sticky grids; single-key tools and a `?` shortcut sheet; per-user undo/redo | `src/features/board/*.test.ts`, `bench/shared-browser.mjs`, `bench/ui-check.mjs` |
 | Realtime | Yjs CRDT over WebSockets, named live cursors, six signed-in Chromium browsers editing at once with no lost edits, REST and browser edits in one history | `bench/shared-browser.mjs`, `backend/test/canvas.check.ts` |
 | Offline & history | IndexedDB draft cache with merge on reconnect, PostgreSQL update log with compaction, named versions and automatic checkpoints, owner restore | `src/features/discussions/sharedDocument.test.ts`, `backend/test/canvas.check.ts` |
 | Performance | 2,000-object board: worst browser load 1,117 ms on a laptop and 425 ms in [CI](https://github.com/JAYATIAHUJA/Mirro/actions/runs/52129035778); pan frame interval 33 ms median, 34 ms worst in CI | `bench/shared-browser.mjs`, `backend/test/shared-benchmark.mjs`, [bench/README.md](bench/README.md) |
@@ -97,7 +97,7 @@ Leave `MIRRO_AI_MODEL` unset to use the rules engine, or point `MIRRO_AI_URL` at
 npm run lint && npm test                         # web unit tests
 cd backend && npm run typecheck && npm test      # PostgreSQL integration tests (set MIRRO_PG_BIN)
 node bench/shared-browser.mjs                    # six Chromium browsers + 2,000-object load and pan
-node bench/ui-check.mjs                          # drives zoom, styling, paste, templates and layers in Chromium
+node bench/ui-check.mjs                          # drives zoom, styling, paste, templates, shapes and layers in Chromium
 node bench/screenshots.mjs                       # regenerates docs/screenshots
 ```
 

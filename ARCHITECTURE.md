@@ -33,7 +33,7 @@ All services are the same Node package (`backend/`) started with different comma
 | `discussion_*` | Comment threads anchored to object IDs, replies, mentions and the per-user inbox. |
 | `users`, `sessions`, `workspaces`, `boards`, `board_grants`, `board_shares` | Accounts (Argon2id), hashed session tokens, workspace membership, per-board roles and expiring share links. |
 
-A board's canvas is one Yjs `Map` of objects keyed by ID. Each object is a nested `Y.Map` with geometry and style fields and a `Y.Text` body, so concurrent edits to different fields or different characters merge instead of overwriting. An optional integer `z` field orders objects for drawing; new objects go on top and layer commands renumber the affected objects, so stacking order syncs like any other field.
+A board's canvas is one Yjs `Map` of objects keyed by ID. Each object is a nested `Y.Map` with geometry and style fields and a `Y.Text` body, so concurrent edits to different fields or different characters merge instead of overwriting. An optional integer `z` field orders objects for drawing; new objects go on top and layer commands renumber the affected objects, so stacking order syncs like any other field. Rectangles may carry a `shape` (one of 12 outlines such as `diamond` or `cylinder`) and boxes and connectors a `strokeStyle` (`solid`, `dashed` or `dotted`); both are optional, so older objects and API clients that omit them still draw as plain solid rectangles. The server rejects unknown values and a `shape` on any other object type. One SVG path builder in `src/features/board/shapes.ts` draws each outline on the canvas, in exports and in template previews.
 
 ## Write path
 

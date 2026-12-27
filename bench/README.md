@@ -8,7 +8,7 @@ One Windows run with Node 22.18 and PostgreSQL 18 recorded a worst-case HTTP rea
 
 ## UI check
 
-With the same setup and a fresh `npm run build`, `node bench/ui-check.mjs` opens an evaluation board as the owner and drives the interface in Chromium: zoom steps and Shift+1, single-key tools, bulk styling and font size, text corner resize, system-clipboard paste of a list, the template gallery, layer order through the objects API, the shortcut sheet and the collapsible side panel. Screenshots go to `test-results/ui-check/`.
+With the same setup and a fresh `npm run build`, `node bench/ui-check.mjs` opens an evaluation board as the owner and drives the interface in Chromium: zoom steps and Shift+1, single-key tools, bulk styling and font size, text corner resize, system-clipboard paste of a list, the template gallery, drawing a diamond by dragging, the quick-connect handle, snapping to another shape's edge, changing shape, border pattern and exact width, aligning a multi-selection, layer order through the objects API, the shortcut sheet and the collapsible side panel. Screenshots go to `test-results/ui-check/`.
 
 ## Shared Chromium check
 
