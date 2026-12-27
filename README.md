@@ -4,6 +4,8 @@ Mirro is a realtime collaborative whiteboard with an AI facilitator. Many people
 
 ![Two people on the seeded retro board, with the editor's live cursor](docs/screenshots/retro-owner.png)
 
+**Live:** https://mirro-qqa2.onrender.com (sign in as `owner@demo.mirro.test`, `editor@…`, `commenter@…` or `viewer@demo.mirro.test` with password `mirro-demo-2026`; the test hooks below are enabled there). It runs on Render's free plan, so the first visit after a quiet spell can take about a minute to wake.
+
 ## Evaluate in five minutes
 
 Create an untracked `.env` with a generated database password, then start the stack (or see [Run without Docker](#run-without-docker)):
