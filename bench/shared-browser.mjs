@@ -88,11 +88,11 @@ try {
   }), 201)
   const { id } = await created.json()
   const editor = pages[1]
+  const label = editor.getByRole('textbox', { name: 'Edit sticky note text' })
   await poll(async () => {
     await editor.locator('.konvajs-content').dblclick({ position: { x: 690, y: 250 } })
-    return editor.locator('textarea').isVisible()
+    return label.isVisible()
   }, 'the browser receives an editable REST-created note')
-  const label = editor.locator('textarea')
   assert.equal(await label.inputValue(), 'Added through the evaluator')
   await label.fill('Edited by a browser')
   await label.press('Tab')
