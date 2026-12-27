@@ -132,29 +132,27 @@ try {
     if (i === 2) {
       await page.getByRole('button', { name: 'Pan', exact: true }).click()
       const canvas = page.locator('.konvajs-content')
-      const before = await canvas.evaluate(el => getComputedStyle(el.parentElement).backgroundPosition)
-      // Capture render cadence during a real Konva drag with one input per frame.
-      pan = await canvas.evaluate(el => new Promise(resolve => {
-        const rect = el.getBoundingClientRect()
-        const samples = []
-        let count = 0, last = 0
-        const mouse = (target, type, x, buttons) => target.dispatchEvent(new MouseEvent(type, {
-          bubbles: true, clientX: rect.left + x, clientY: rect.top + 320, button: 0, buttons,
-        }))
-        mouse(el, 'mousedown', 650, 1)
-        function frame(time) {
-          if (last) samples.push(time - last)
-          last = time
-          mouse(window, 'mousemove', 650 - count * 7, 1)
-          if (++count <= 60) requestAnimationFrame(frame)
-          else {
-            mouse(window, 'mouseup', 230, 0)
-            resolve({ medianMs: Math.round(samples.toSorted((a, b) => a - b)[Math.floor(samples.length / 2)]), worstMs: Math.round(Math.max(...samples)) })
-          }
-        }
-        requestAnimationFrame(frame)
-      }))
-      assert.notEqual(await canvas.evaluate(el => getComputedStyle(el.parentElement).backgroundPosition), before, 'panning moves the board')
+      const grid = page.getByRole('region', { name: 'Mirro whiteboard canvas' })
+      const background = () => grid.evaluate(el => getComputedStyle(el).backgroundPosition)
+      const before = await background()
+      const rect = await canvas.boundingBox()
+      assert.ok(rect)
+      const y = rect.y + 320
+      await page.mouse.move(rect.x + 650, y)
+      await page.mouse.down()
+      const nextFrame = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)))
+      const samples = []
+      let last = await nextFrame()
+      for (let step = 1; step <= 60; step++) {
+        await page.mouse.move(rect.x + 650 - step * 7, y)
+        const now = await nextFrame()
+        samples.push(now - last)
+        last = now
+      }
+      await page.mouse.up()
+      await poll(async () => await background() !== before, 'panning moves the board')
+      const sorted = samples.toSorted((a, b) => a - b)
+      pan = { medianMs: Math.round(sorted[Math.floor(sorted.length / 2)]), worstMs: Math.round(sorted.at(-1)) }
     }
     await context.close()
   }
