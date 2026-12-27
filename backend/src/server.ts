@@ -28,7 +28,8 @@ db.on('error', () => app.log.error('Idle database connection failed'))
 try {
   await requireSchema(db)
   await app.listen({ port, host })
-  const stopWorker = provider && startAiWorker(db, provider, () => app.log.error('AI job worker database operation failed'))
+  const stopWorker = provider && process.env.MIRRO_AI_IN_PROCESS !== '0'
+    ? startAiWorker(db, provider, () => app.log.error('AI job worker database operation failed')) : undefined
   async function stop() {
     try { await stopWorker?.(); await app.close() } finally { await db.end() }
   }

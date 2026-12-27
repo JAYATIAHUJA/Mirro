@@ -38,7 +38,7 @@ test('Ollama adapter sends a bounded structured request over HTTP', async t => {
   t.after(() => new Promise<void>(resolve => server.close(() => resolve())))
   const address = server.address()
   assert.ok(address && typeof address !== 'string')
-  const env = { MIRRO_AI_MODEL: 'qwen2.5:3b', MIRRO_AI_URL: `http://127.0.0.1:${address.port}` }
+  const env = { MIRRO_AI_MODEL: 'qwen2.5:7b', MIRRO_AI_URL: `http://127.0.0.1:${address.port}` }
   const provider = ollamaProvider(env)!
   const signal = new AbortController().signal
   assert.deepEqual(await provider.summarize(context, signal), good)

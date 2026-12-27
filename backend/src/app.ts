@@ -7,6 +7,7 @@ import { canvasRoutes } from './boards/canvas-routes.ts'
 import { discussionRoutes } from './discussions/routes.ts'
 import { sharingRoutes } from './boards/sharing.ts'
 import { aiRoutes } from './ai/routes.ts'
+import { voiceRoutes } from './ai/voice.ts'
 
 export function createApp(db: Pool, origin: string, options: Pick<FastifyServerOptions, 'logger' | 'trustProxy'> = {}, aiEnabled = false) {
   const app = Fastify({
@@ -30,5 +31,6 @@ export function createApp(db: Pool, origin: string, options: Pick<FastifyServerO
   app.register(discussionRoutes, { prefix: '/api', db, origin })
   app.register(sharingRoutes, { prefix: '/api', db, origin })
   app.register(aiRoutes, { prefix: '/api', db, origin, enabled: aiEnabled })
+  app.register(voiceRoutes, { prefix: '/api', db, origin })
   return app
 }

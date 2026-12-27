@@ -86,7 +86,7 @@ test('cluster, apply and undo through PostgreSQL and the live Yjs room', { timeo
   await migrate(db)
   const port = inference.address()
   assert.ok(port && typeof port !== 'string')
-  const provider = ollamaProvider({ MIRRO_AI_MODEL: 'qwen2.5:3b', MIRRO_AI_URL: `http://127.0.0.1:${port.port}` })!
+  const provider = ollamaProvider({ MIRRO_AI_MODEL: 'qwen2.5:7b', MIRRO_AI_URL: `http://127.0.0.1:${port.port}` })!
   const address = await app.listen({ host: '127.0.0.1', port: 0 })
   const fixture = await app.inject({ method: 'POST', url: '/api/eval/session' })
   assert.equal(fixture.statusCode, 200)

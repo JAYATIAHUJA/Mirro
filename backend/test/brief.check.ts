@@ -113,6 +113,28 @@ async function setup(t: TestContext) {
   return { db, address, cookies, board_id, owner_token, editor_token, viewer_token, cleanups, request, enqueue, post, list, canvas, create }
 }
 
+test('architecture critique is a private async job and publishes one reviewable thread per finding', async t => {
+  const f = await setup(t)
+  const gateway = await f.create('Single gateway routes all requests to one database.')
+  const jobId = await f.enqueue([gateway], 'critique')
+  const job = await claimAiJob(f.db)
+  assert.equal(job.id, jobId)
+  const result = { findings: [{ object_id: gateway, comment: 'What happens if the gateway becomes unreachable? Define a failover path.' }] }
+  await runAiJob(f.db, { summarize: async (_context, _signal, kind) => {
+    assert.equal(kind, 'critique')
+    return result
+  } }, job, new AbortController().signal)
+  assert.deepEqual((await f.list())[0].result, result)
+  const path = `ai-critiques/${jobId}/publish`
+  assert.equal((await f.post(path, undefined, f.viewer_token)).statusCode, 403)
+  const published = await f.post(path)
+  assert.equal(published.statusCode, 200, published.body)
+  assert.deepEqual((await f.post(path)).json(), published.json())
+  const threads = await f.db.query<{ object_id: string; body: string }>(`SELECT t.object_id, m.body FROM discussion_threads t
+    JOIN discussion_messages m ON m.board_id=t.board_id AND m.thread_id=t.id WHERE t.board_id=$1`, [f.board_id])
+  assert.deepEqual(threads.rows, [{ object_id: gateway, body: `AI design critique: ${result.findings[0].comment}` }])
+})
+
 async function until(check: () => boolean) {
   const deadline = Date.now() + 5000
   while (!check() && Date.now() < deadline) await delay(10)

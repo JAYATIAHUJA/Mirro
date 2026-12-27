@@ -6,6 +6,7 @@ import { type Context, type JobKind, validateClusters, validateSummary } from '.
 import { validateDiagram } from './diagram-contract.ts'
 import { briefSections, validateBrief } from './brief-contract.ts'
 import { type AiProvider, ProviderFailure } from './provider.ts'
+import { validateCritique } from './critique.ts'
 
 const timeoutMs = 90_000
 const leaseSeconds = 105
@@ -85,12 +86,15 @@ export async function runAiJob(db: Pool, provider: AiProvider, job: Claim, shutd
   }
   if (shutdown.aborted) return
   const brief = job.kind === 'summary' && job.context.brief_sources ? validateBrief(raw, job.context) : undefined
+  const critique = job.kind === 'critique' ? validateCritique(raw, job.context) : undefined
   const result = brief !== undefined ? brief : job.kind === 'diagram' ? validateDiagram(raw)
-    : job.kind === 'cluster' ? validateClusters(raw, job.context.objects.map(note => note.id)) : validateSummary(raw, job.context)
+    : job.kind === 'cluster' ? validateClusters(raw, job.context.objects.map(note => note.id))
+      : critique !== undefined ? critique : validateSummary(raw, job.context)
   if (!result) return fail(db, job, 'invalid_output')
   if (!await mayRun()) return fail(db, job, 'access_changed')
   if (shutdown.aborted) return
-  const cited = brief && new Set(briefSections.flatMap(section => brief[section].flatMap(row => row.evidence.map(cite => cite.object_id))))
+  const cited = brief ? new Set(briefSections.flatMap(section => brief[section].flatMap(row => row.evidence.map(cite => cite.object_id))))
+    : critique ? new Set(critique.findings.map(item => item.object_id)) : undefined
   const versions = cited ? JSON.stringify(Object.fromEntries([...cited].map(id => [id, job.context.brief_sources![id]]))) : null
   await db.query(`
     UPDATE ai_jobs SET status = 'completed', result = $3, context = NULL,

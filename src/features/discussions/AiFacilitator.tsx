@@ -3,7 +3,7 @@ import { api, ApiError } from './api'
 
 type Job = {
   id: string
-  kind: 'summary' | 'cluster' | 'diagram'
+  kind: 'summary' | 'cluster' | 'diagram' | 'critique'
   applied: boolean
   undone_at: string | null
   edit_revision: number
@@ -13,6 +13,7 @@ type Job = {
   result: { summary: string; source_ids: string[]; included: number; omitted: number; shortened: number }
     | Brief
     | { themes: { label: string; note_ids: string[] }[] }
+    | { findings: { object_id: string; comment: string }[] }
     | { title: string; nodes: { id: string; label: string }[]; edges: { from: string; to: string; label: string }[] } | null
   error_code: string | null
 }
@@ -51,10 +52,10 @@ const submissionErrors: Record<string, string> = {
 }
 
 function jobStatus(job: Job) {
-  const title = job.kind === 'diagram' ? 'Diagram' : job.kind === 'cluster' ? 'Clustering' : 'Brief'
+  const title = job.kind === 'diagram' ? 'Diagram' : job.kind === 'cluster' ? 'Clustering' : job.kind === 'critique' ? 'Critique' : 'Brief'
   switch (job.status) {
     case 'queued': return job.attempt ? 'Waiting to retry' : 'Queued'
-    case 'running': return `${job.kind === 'diagram' ? 'Generating graph' : job.kind === 'cluster' ? 'Finding themes' : 'Generating summary'} (attempt ${job.attempt} of 3)`
+    case 'running': return `${title} in progress (attempt ${job.attempt} of 3)`
     case 'completed': return job.undone_at ? `${title} undone` : job.applied ? `${title} applied` : `${title} ready`
     case 'failed': return `${title} failed`
   }
@@ -145,6 +146,14 @@ export function AiFacilitator({ boardId, selection, stickySelection, ready, onFo
     setSubmitting(true)
     setRequestError('')
     try {
+      if (job.kind === 'critique') {
+        await api(`/boards/${boardId}/ai-critiques/${job.id}/publish`, 'POST', undefined, controller.signal)
+        if (!controller.signal.aborted) {
+          setNotice('AI critique published as object discussions.')
+          refresh(n => n + 1)
+        }
+        return
+      }
       const resource = job.kind === 'diagram' ? 'ai-diagrams' : job.kind === 'summary' ? 'ai-briefs' : null
       const editPath = resource ? `/boards/${boardId}/${resource}/${job.id}/${action}` : `${path}/${job.id}/${action}`
       const result = await api<{ applied: boolean; undone: boolean; edit_revision?: number }>(
@@ -199,6 +208,8 @@ export function AiFacilitator({ boardId, selection, stickySelection, ready, onFo
       <div className="discussion-tags">
         <button type="button" className="editor-primary discussion-button"
           disabled={busy} onClick={() => void submit('summary', true)}>Summarize board</button>
+        <button type="button" className="editor-secondary discussion-button"
+          disabled={busy || selection.length > 16} onClick={() => void submit('critique')}>Critique system design</button>
         {selection.length > 0 && <button type="button" className="editor-primary discussion-button"
           disabled={busy || selection.length > 16} onClick={() => void submit('summary')}>Summarize selection</button>}
         <button type="button" className="editor-secondary discussion-button"
@@ -230,6 +241,17 @@ export function AiFacilitator({ boardId, selection, stickySelection, ready, onFo
         {job.result && 'executive_summary' in job.result && <>
           <BriefResult result={job.result} onFocus={focus} />
           {history(job, 'brief', `ai-brief-${job.id}`, 'Insert brief')}
+        </>}
+        {job.result && 'findings' in job.result && <>
+          {!job.result.findings.length && <p>No findings were supported by this excerpt.</p>}
+          {job.result.findings.map(item => <p className="ai-summary" key={item.object_id}>
+            {item.comment}{' '}<button type="button" className="editor-secondary discussion-button"
+              onClick={() => focus(item.object_id)}>Show object</button>
+          </p>)}
+          {!!job.result.findings.length && <button type="button" className="editor-primary discussion-button"
+            disabled={!ready || submitting || job.applied} onClick={() => void edit(job, 'apply')}>
+            {job.applied ? 'Comments posted' : 'Post critique comments'}
+          </button>}
         </>}
         {job.result && 'themes' in job.result && !('executive_summary' in job.result) && <>
           <ul>

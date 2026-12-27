@@ -4,6 +4,8 @@ import { checkBrowserRequest } from '../auth/browser.ts'
 import { sessionCookie } from '../auth/sessions.ts'
 import { discussionEvents } from './events.ts'
 import { inbox, markRead, postMessage, setResolved, threadDetail, threads, transaction, withDiscussionBoard, type MessageInput } from './store.ts'
+import { lockBoardAccess } from '../boards/canvas-store.ts'
+import { postCritique } from '../ai/critique.ts'
 
 const uuid = { type: 'string', pattern: '^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$' }
 const objectId = { type: 'string', pattern: '^[A-Za-z0-9_-]{1,128}$' }
@@ -31,6 +33,18 @@ const threadParams = params('boardId', 'threadId')
 export const discussionRoutes: FastifyPluginAsync<{ db: Pool; origin: string }> = async (app, { db, origin }) => {
   app.addHook('onRequest', checkBrowserRequest(origin))
   const changed = discussionEvents(app, db, origin)
+
+  app.post<{ Params: Board & { jobId: string } }>('/boards/:boardId/ai-critiques/:jobId/publish', {
+    schema: { params: params('boardId', 'jobId') },
+  }, async request => {
+    const { boardId, jobId } = request.params
+    const result = await transaction(db, async client => {
+      const { userId } = await lockBoardAccess(client, boardId, request.cookies[sessionCookie], 'editCanvas')
+      return postCritique(client, boardId, userId, jobId)
+    })
+    if (result.created && result.threads.length) changed(boardId)
+    return { threads: result.threads }
+  })
 
   app.get<{ Params: Board; Querystring: Before }>('/boards/:boardId/threads', {
     schema: { params: boardParams, querystring },

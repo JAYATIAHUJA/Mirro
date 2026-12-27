@@ -117,7 +117,7 @@ test('diagram jobs, placement and undo/redo through PostgreSQL and a connected c
   const seq = async () => BigInt((await db.query('SELECT next_seq FROM board_documents WHERE board_id=$1', [board_id])).rows[0].next_seq)
   const port = inference.address()
   assert.ok(port && typeof port !== 'string')
-  const provider = ollamaProvider({ MIRRO_AI_MODEL: 'qwen2.5:3b', MIRRO_AI_URL: `http://127.0.0.1:${port.port}` })!
+  const provider = ollamaProvider({ MIRRO_AI_MODEL: 'qwen2.5:7b', MIRRO_AI_URL: `http://127.0.0.1:${port.port}` })!
   const run = async () => {
     const job = await claimAiJob(db)
     assert.ok(job && job.kind === 'diagram')

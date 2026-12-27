@@ -35,7 +35,7 @@ export const aiRoutes: FastifyPluginAsync<{ db: Pool; origin: string; enabled: b
   app.post<{ Params: Params; Body: Request }>(route, {
     schema: { params, body: {
       type: 'object', additionalProperties: false, required: ['request_id', 'selected_ids'],
-      properties: { kind: { enum: ['summary', 'cluster', 'diagram'] }, prompt: { type: 'string', maxLength: 900 },
+      properties: { kind: { enum: ['summary', 'cluster', 'diagram', 'critique'] }, prompt: { type: 'string', maxLength: 900 },
         request_id: uuid, selected_ids: { type: 'array', uniqueItems: true, maxItems: maxSelection, items: objectId } },
     } },
   }, async (request, reply) => {

@@ -37,7 +37,7 @@ export type Context = {
   brief_sources?: Record<string, string>
 }
 export type Summary = { summary: string; source_ids: string[] }
-export type JobKind = 'summary' | 'cluster' | 'diagram'
+export type JobKind = 'summary' | 'cluster' | 'diagram' | 'critique'
 export type Theme = { label: string; note_ids: string[] }
 export type Projected = ReturnType<typeof project>[number] & Record<string, unknown>
 export const textVersion = (value: string) => createHash('sha256').update(value).digest('hex')
