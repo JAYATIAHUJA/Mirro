@@ -1,0 +1,33 @@
+# Render Blueprint: one web service (API, realtime sync and the web app) plus PostgreSQL.
+# Both use free plans; switch to paid plans in the dashboard so the service stays awake
+# and the database does not expire after 30 days.
+services:
+  - type: web
+    name: mirro
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: mirro-db
+          property: connectionString
+      # Render's load balancer is one proxy hop in front of the app.
+      - key: MIRRO_TRUST_PROXY_HOPS
+        value: "1"
+      # Evaluation hooks (POST /api/eval/session). Remove for a real workspace.
+      - key: MIRRO_ENABLE_EVAL
+        value: "1"
+      # Password for the seeded demo accounts (12-128 characters). Leave empty to skip the demo seed.
+      - key: MIRRO_DEMO_PASSWORD
+        sync: false
+
+databases:
+  - name: mirro-db
+    plan: free
+    region: singapore
+    databaseName: mirro
+    user: mirro
+    ipAllowList: []

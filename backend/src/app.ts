@@ -25,6 +25,10 @@ export function createApp(db: Pool, origin: string, options: Pick<FastifyServerO
     return reply.code(status).send({ error: message })
   })
   app.register(cookie)
+  app.get('/api/health', async (_request, reply) => {
+    await db.query('SELECT 1')
+    return reply.header('cache-control', 'no-store').send({ ok: true })
+  })
   app.register(authRoutes, { prefix: '/api/auth', db, origin })
   app.register(boardRoutes, { prefix: '/api', db, origin })
   app.register(canvasRoutes, { prefix: '/api', db, origin })

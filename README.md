@@ -41,7 +41,7 @@ curl -X PATCH http://localhost:8080/api/boards/$BOARD/objects/$ID -H "Authorizat
 | `commenter@demo.mirro.test` | commenter | read and comment |
 | `viewer@demo.mirro.test` | viewer | read only |
 
-There is no public hosted instance; run it locally with the commands above.
+**Deploy to Render:** `render.yaml` creates one Docker web service (API, realtime sync and the web app in one process, see the `app` stage in the `Dockerfile`) and a PostgreSQL database. In Render choose **New → Blueprint**, pick this repository, and set `MIRRO_DEMO_PASSWORD`. The service runs migrations and the demo seed on start, uses `RENDER_EXTERNAL_URL` as its origin and the built-in rules engine for AI. All settings are listed in [.env.example](.env.example).
 
 ## Feature status
 
