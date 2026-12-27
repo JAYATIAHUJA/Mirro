@@ -1,0 +1,107 @@
+x-backend: &backend
+  build:
+    context: .
+    target: backend
+  environment: &settings
+    DATABASE_URL: postgres://mirro:${MIRRO_DB_PASSWORD:?Set MIRRO_DB_PASSWORD in .env}@postgres:5432/mirro
+    HOST: 0.0.0.0
+    NODE_ENV: ${NODE_ENV:-development}
+    MIRRO_ORIGIN: ${MIRRO_ORIGIN:-http://localhost:8080}
+    MIRRO_REDIS_URL: redis://redis:6379
+    MIRRO_AI_MODEL: ${MIRRO_AI_MODEL:-qwen2.5:7b}
+    MIRRO_AI_URL: http://ollama:11434
+    MIRRO_AI_COMPOSE: "1"
+    MIRRO_AI_IN_PROCESS: "0"
+    MIRRO_VOICE_URL: ${MIRRO_VOICE_URL:-}
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+    redis:
+      condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: mirro
+      POSTGRES_USER: mirro
+      POSTGRES_PASSWORD: ${MIRRO_DB_PASSWORD:?Set MIRRO_DB_PASSWORD in .env}
+    volumes:
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mirro -d mirro"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  redis:
+    image: redis:8-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  migrate:
+    <<: *backend
+    command: ["npm", "run", "migrate"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+  api:
+    <<: *backend
+    environment:
+      <<: *settings
+      MIRRO_ENABLE_EVAL: ${MIRRO_ENABLE_EVAL:-0}
+  realtime-a:
+    <<: *backend
+  realtime-b:
+    <<: *backend
+  worker:
+    <<: *backend
+    command: ["npm", "run", "worker"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      model:
+        condition: service_completed_successfully
+  ollama:
+    image: ollama/ollama:0.13.5
+    environment:
+      OLLAMA_NO_CLOUD: "1"
+    volumes:
+      - models:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  model:
+    image: ollama/ollama:0.13.5
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    command: ["pull", "${MIRRO_AI_MODEL:-qwen2.5:7b}"]
+    depends_on:
+      ollama:
+        condition: service_healthy
+  voice:
+    profiles: ["voice"]
+    build: ./voice
+    volumes:
+      - speech-model:/root/.cache/huggingface
+  web:
+    build:
+      context: .
+      target: web
+    environment:
+      MIRRO_SITE: ${MIRRO_SITE:-:80}
+    ports:
+      - "${MIRRO_HTTP_BIND:-127.0.0.1:8080}:80"
+      - "${MIRRO_HTTPS_BIND:-127.0.0.1:8443}:443"
+    volumes:
+      - caddy:/data
+    depends_on: [api, realtime-a, realtime-b]
+
+volumes:
+  postgres:
+  models:
+  speech-model:
+  caddy:

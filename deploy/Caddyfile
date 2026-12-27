@@ -1,0 +1,20 @@
+{$MIRRO_SITE::80} {
+	encode zstd gzip
+	@sync path /api/sync/*
+	handle @sync {
+		reverse_proxy realtime-a:3001 realtime-b:3001 {
+			lb_policy round_robin
+			lb_try_duration 3s
+		}
+	}
+	handle /api/* {
+		reverse_proxy api:3001 {
+			flush_interval -1
+		}
+	}
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}

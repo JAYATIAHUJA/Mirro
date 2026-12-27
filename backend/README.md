@@ -53,16 +53,19 @@ Run migration `003_canvas` before serving the canvas routes. Object routes take 
 | Route | Behavior |
 | --- | --- |
 | `GET /api/boards/:board_id/objects` | Return `{ "objects": [...] }`. |
-| `POST /api/boards/:board_id/objects` | Create a shape and return `201` with `{ "id": "..." }`. Box types (`sticky`, `rect`, `ellipse`, `text`, `frame`) require `x`, `y`, `w`, `h` and `text`. A `connector` requires `start`, `end` and `text`. Each endpoint is `{ "kind": "free", "x": 0, "y": 0 }` or `{ "kind": "bound", "targetId": "...", "anchor": { "u": 0, "v": 0 } }`. |
+| `POST /api/boards/:board_id/objects` | Create a shape and return `201` with `{ "id": "..." }`. All types accept `x`, `y`, `w`, `h` and `text`. A `connector` can alternatively specify `start` and `end` as `{ "kind": "free", "x": 0, "y": 0 }` or `{ "kind": "bound", "targetId": "...", "anchor": { "u": 0, "v": 0 } }`. Geometry PATCH detaches bound endpoints and keeps the connector's direction. |
 | `PATCH /api/boards/:board_id/objects/:id` | Merge supplied fields only and return `204`. The ID and type cannot be changed. |
 | `GET /api/sync/:board_id` (WebSocket upgrade) | Use the same-origin session cookie and the board UUID as the Hocuspocus document name. Commenters and viewers receive a read-only connection. |
-| `POST /api/eval/session` | Registered only when `NODE_ENV=test` and `MIRRO_ENABLE_EVAL=1`. Returns `board_id`, `owner_token`, `editor_token`, `commenter_token`, `viewer_token` for an isolated board with one-hour tokens. Use only against a disposable database and private listener. |
+| `POST /api/eval/session` | Registered only with `MIRRO_ENABLE_EVAL=1`. Returns `board_id`, `owner_token`, `editor_token`, `commenter_token`, `viewer_token` for an isolated board with one-hour tokens. Use only against a disposable staging database. |
+| `POST /api/eval/browser-session` | Also gated. Exchanges an evaluation bearer token for its browser session cookie. Requires the app's `Origin`. |
+| `GET`, `POST /api/boards/:board_id/versions` | List retained versions with a session cookie; owners and editors can save with `{ "label": "..." }`. |
+| `POST /api/boards/:board_id/versions/:versionId/restore` | Owner-only, matching origin. Applies one durable update and saves a pre-restore copy unless the board already matches. |
 
 REST and Hocuspocus share a Yjs document with an `objects` map of object IDs to field maps. Text is `Y.Text`. PostgreSQL stores only binary snapshots and incremental updates, not object rows. The server validates a proposed document, commits the update, then applies it to the live room. The database transaction locks the board, session, and applicable grant for mutations. Every 64 committed updates, it replaces the snapshot and deletes the covered tail in the same transaction. If a commit result is ambiguous or live publication throws after commit, the room is fenced until the backend restarts and reloads it.
 
 WebSocket connections recheck current membership and session expiry when handling incoming messages and before sending document data. Role changes apply without trusting the original handshake for writes. A revoked client can retain a copy of data it already received. Browser cookie sessions do not expose bearer credentials to JavaScript; outside the gated evaluation route, no browser REST bearer issuance flow is provided in this stage.
 
-Run one backend process for live rooms. The current implementation reconstructs staged state per operation and rechecks outbound authorization in PostgreSQL; it has not been load-tested on large boards. The shared discussion canvas supports selection, pan, zoom, and adding a note for owners and editors. It does not yet expose the full local editor toolset or migrate local boards. Live multi-process fan-out is not included.
+Run one backend process for live rooms, or configure `MIRRO_REDIS_URL` on every API and realtime replica. PostgreSQL is still the source of truth: replicas reload committed revisions after Redis notifications and reconcile open rooms every two seconds. Cursor awareness is ephemeral. The server derives cursor labels from authenticated accounts and checks outbound access in PostgreSQL. A private staging cache advances by database sequence and is discarded after failed transactions. `009_board_versions` retains the last 30 automatic, 50 named, and 20 pre-restore versions per board. Local boards are not automatically migrated.
 
 ## Invitations and share links
 
@@ -110,8 +113,8 @@ On a shared board, **AI facilitator** lets owners and editors generate cited mee
 
 ### Configure Ollama
 
-1. Install and run [Ollama](https://ollama.com/download). For local-only deployments, set `OLLAMA_NO_CLOUD=1` for its server process. Pull an open-weight model such as `ollama pull qwen2.5:3b`.
-2. Set `MIRRO_AI_MODEL=qwen2.5:3b` and restart Mirro's backend. An unset model disables new jobs and the worker. The default endpoint is `http://127.0.0.1:11434`.
+1. Install and run [Ollama](https://ollama.com/download). For local-only deployments, set `OLLAMA_NO_CLOUD=1` for its server process. Pull the Apache-2.0 model with `ollama pull qwen2.5:7b`.
+2. Set `MIRRO_AI_MODEL=qwen2.5:7b` and restart Mirro's backend. An unset model disables new jobs and the worker. The default endpoint is `http://127.0.0.1:11434`. To run a separate worker, set `MIRRO_AI_IN_PROCESS=0` on the API and realtime instances and run `npm run worker` with `DATABASE_URL` and the same model settings.
 3. For a remote self-hosted Ollama endpoint, set `MIRRO_AI_URL` to its HTTPS origin. This endpoint receives board excerpts. If its gateway requires a bearer key, inject `MIRRO_AI_API_KEY` into the backend process from your secret manager. Keys require HTTPS and never belong in URLs, code, or client config. Mirro does not follow redirects or take endpoint or model settings from the browser.
 
 The example model is a starting point, not a quality guarantee. Structured output quality, model load time, and generation speed depend on the model, Ollama version, and hardware. Self-hosted inference avoids per-call API fees but still uses compute and memory. Measure on representative synthetic notes before enabling it for users.
@@ -153,6 +156,12 @@ Submit `kind: "diagram"`, `prompt`, and `selected_ids: []` to the existing jobs 
 The backend uses Dagre to arrange nodes left to right. It creates a native frame, shapes, and bound arrow connectors, checking the footprint against current board objects before writing. ELK supports richer compound layouts, ports, and routing, but would add complexity that Mirro's two-endpoint connectors cannot render. Dagre is a backend dependency and adds no browser bundle weight. Mirro does not store Dagre bend points, so lines may cross in dense graphs.
 
 `POST /api/boards/:boardId/ai-diagrams/:jobId/{apply,undo,redo}` accepts `{ revision }`, starting at `0`. Only the requester with current edit access can change diagram history. Each transition commits one CRDT update and receipt, then broadcasts; retried and stale revisions cannot repeat or reverse a later action. Undo rejects changed objects and later references to generated IDs. Redo restores the same IDs and placement, rejecting occupied space or ID collisions. History remains available while the job record exists.
+
+### Design critique and voice
+
+Submit `kind: "critique"` in the facilitator to review the selected objects or a board excerpt. The worker validates every attached ID. Publishing creates labelled object discussion threads in one transaction, refuses changed source labels, and returns the existing thread IDs on retries.
+
+`MIRRO_VOICE_URL` enables the authenticated voice upload route for board editors. It forwards up to 2 MiB to the deployment's private Whisper service and returns a transcript for review. The recording is not stored in PostgreSQL. Inserting the transcript uses the same CRDT edit and undo flow as any sticky note.
 
 ### Test the provider
 

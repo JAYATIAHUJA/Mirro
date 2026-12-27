@@ -1,5 +1,11 @@
 # Mirro browser benchmark
 
+## Shared server path
+
+From `backend/`, set `MIRRO_PG_BIN` to the directory containing your PostgreSQL binaries and run `node test/shared-benchmark.mjs`. This creates a disposable PostgreSQL cluster, seeds 2,000 mixed objects through the public evaluation REST endpoints, restarts the app between samples, and checks both HTTP projection and the first full Yjs WebSocket sync five times. Every sample must be under two seconds. The result is a protocol measurement, not a browser paint or smooth-panning measurement.
+
+## Local canvas
+
 From the repository root, build and serve the production app on the dedicated
 benchmark origin:
 
