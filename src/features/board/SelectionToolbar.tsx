@@ -2,7 +2,11 @@ import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { EditorPopover, IconButton, PopoverAction, Separator } from '../../components/EditorControls'
 import type { Viewport } from './coordinates'
 import type { Bounds } from './geometry'
-import { COLOR_SWATCHES, TEXT_COLORS, type CanvasObject, type ObjectStylePatch } from './model'
+import { COLOR_SWATCHES, isBoxObject, MIN_OBJECT_SIZE, TEXT_COLORS, type CanvasObject, type ObjectStylePatch, type ShapeKind } from './model'
+import { ARRANGE_COMMANDS, arrangeable, type ArrangeCommand } from './layoutTools'
+import { SHAPE_KINDS, shapeLabel, STROKE_STYLES } from './shapes'
+import { ShapeGlyph } from './ShapeGlyph'
+import type { IconName } from '../../components/Icon'
 import { placeSelectionToolbar } from './selectionPlacement'
 import { FONT_SIZES, stepFontSize } from './viewShortcuts'
 
@@ -19,6 +23,39 @@ interface SelectionToolbarProps {
   onDuplicate: () => void
   onLayerChange: (direction: 'forward' | 'backward') => void
   onComment?: () => void
+  onArrange?: (command: ArrangeCommand) => void
+  onResize?: (bounds: Bounds) => void
+}
+
+const ARRANGE_ICONS: Record<ArrangeCommand, IconName> = {
+  'align-left': 'align-obj-left', 'align-center': 'align-obj-center', 'align-right': 'align-obj-right',
+  'align-top': 'align-obj-top', 'align-middle': 'align-obj-middle', 'align-bottom': 'align-obj-bottom',
+  'distribute-horizontal': 'distribute-h', 'distribute-vertical': 'distribute-v', tidy: 'tidy',
+}
+
+/** Exact width and height, applied on Enter or when the field loses focus. */
+function SizeFields({ bounds, onResize }: { bounds: Bounds; onResize: (bounds: Bounds) => void }) {
+  const [w, setW] = useState(String(Math.round(bounds.w)))
+  const [h, setH] = useState(String(Math.round(bounds.h)))
+  const commit = () => {
+    const width = Number(w), height = Number(h)
+    if (!Number.isFinite(width) || !Number.isFinite(height)) return
+    const next = { x: bounds.x, y: bounds.y, w: Math.max(MIN_OBJECT_SIZE, Math.min(20_000, width)), h: Math.max(MIN_OBJECT_SIZE, Math.min(20_000, height)) }
+    if (next.w !== bounds.w || next.h !== bounds.h) onResize(next)
+  }
+  const field = (label: string, value: string, set: (value: string) => void) => (
+    <label className="editor-size-field">
+      <span>{label}</span>
+      <input inputMode="numeric" min={MIN_OBJECT_SIZE} onBlur={commit} onChange={(event) => set(event.target.value)}
+        onKeyDown={(event) => { if (event.key === 'Enter') commit() }} type="number" value={value} />
+    </label>
+  )
+  return (
+    <div className="editor-format-panel">
+      <span className="editor-field-label">Size</span>
+      <div className="editor-size-row">{field('W', w, setW)}{field('H', h, setH)}</div>
+    </div>
+  )
 }
 
 function Palette({ colors, label, value, onChange, onCommit }: {
@@ -56,7 +93,7 @@ function Palette({ colors, label, value, onChange, onCommit }: {
 const shared = <T,>(values: T[]) => values.length && values.every(value => value === values[0]) ? values[0] : undefined
 
 export function SelectionToolbar({
-  bounds, objects, viewport, minTop = 54, onChange, onCloseGroup, onCopy, onDelete, onDuplicate, onLayerChange, onComment,
+  bounds, objects, viewport, minTop = 54, onChange, onCloseGroup, onCopy, onDelete, onDuplicate, onLayerChange, onComment, onArrange, onResize,
 }: SelectionToolbarProps) {
   const ref = useRef<HTMLElement>(null)
   const [size, setSize] = useState({ width: 0, height: 0, toolbarWidth: 0, toolbarHeight: 0 })
@@ -102,6 +139,11 @@ export function SelectionToolbar({
   const fontSize = shared(texts.map(item => item.fontSize))
   const textAlign = shared(texts.map(item => item.textAlign))
   const arrow = connectors.length > 0 && connectors.every(item => item.arrowHead === 'end')
+  const strokeStyle = shared(strokes.map(item => item.strokeStyle ?? 'solid'))
+  const rectangles = objects.filter(item => item.type === 'rectangle')
+  const shape: ShapeKind | undefined = rectangles.length === objects.length ? shared(rectangles.map(item => item.shape ?? 'rectangle')) : undefined
+  const single = objects.length === 1 && isBoxObject(objects[0]!) ? objects[0] : undefined
+  const canArrange = !!onArrange && arrangeable(objects).length > 1
   const tipSide = placement === 'selection-above' ? 'above' : 'below'
   const lineLabel = onlyConnectors ? 'Line' : 'Border'
 
@@ -127,6 +169,24 @@ export function SelectionToolbar({
           )}
         </EditorPopover>
       )}
+      {rectangles.length === objects.length && (
+        <EditorPopover label={`Shape, ${shape ? shapeLabel(shape) : 'mixed'}`} placement={placement} tipSide={tipSide}
+          trigger={<ShapeGlyph kind={shape ?? 'rectangle'} />}>
+          {(close) => (
+            <div className="editor-format-panel">
+              <span className="editor-field-label">Change shape</span>
+              <div className="editor-shape-grid" role="group" aria-label="Change shape">
+                {SHAPE_KINDS.map(({ kind, label }) => (
+                  <button aria-label={label} aria-pressed={shape === kind} className="editor-shape-option" key={kind}
+                    onClick={() => { onChange({ shape: kind }); close() }} title={label} type="button">
+                    <ShapeGlyph kind={kind} />
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </EditorPopover>
+      )}
       {strokes.length > 0 && (
         <EditorPopover icon="stroke" label={`${lineLabel} style`} placement={placement} tipSide={tipSide}>
           {() => (
@@ -140,6 +200,15 @@ export function SelectionToolbar({
                   onKeyUp={onCloseGroup} onPointerUp={onCloseGroup} type="range" value={strokeWidth} />
                 <output aria-hidden="true">{strokeWidth}</output>
               </label>
+              <div aria-label={`${lineLabel} pattern`} className="editor-segmented" role="group">
+                {STROKE_STYLES.map(({ style, label }) => (
+                  <button aria-pressed={strokeStyle === style} key={style} onClick={() => onChange({ strokeStyle: style })} type="button">
+                    <svg aria-hidden="true" viewBox="0 0 28 8"><path d="M2 4h24" stroke="currentColor" strokeLinecap="round" strokeWidth="2"
+                      strokeDasharray={style === 'dashed' ? '6 4' : style === 'dotted' ? '0.1 4' : undefined} /></svg>
+                    <span>{label}</span>
+                  </button>
+                ))}
+              </div>
             </div>
           )}
         </EditorPopover>
@@ -180,6 +249,22 @@ export function SelectionToolbar({
       {connectors.length > 0 && (
         <IconButton aria-pressed={arrow} icon="arrow" label="Arrowhead"
           onClick={() => onChange({ arrowHead: arrow ? 'none' : 'end' })} tipSide={tipSide} />
+      )}
+      {single && onResize && (
+        <EditorPopover icon="size" label={`Size, ${Math.round(single.w)} by ${Math.round(single.h)}`} placement={placement} tipSide={tipSide}>
+          {() => <SizeFields bounds={single} key={`${single.id}:${single.w}:${single.h}`} onResize={onResize} />}
+        </EditorPopover>
+      )}
+      {canArrange && (
+        <EditorPopover icon="align-obj-left" label="Arrange" placement={placement} tipSide={tipSide}>
+          {(close) => (
+            <>
+              {ARRANGE_COMMANDS.map(({ command, label }) => (
+                <PopoverAction icon={ARRANGE_ICONS[command]} key={command} label={label} onClick={() => { onArrange!(command); close() }} />
+              ))}
+            </>
+          )}
+        </EditorPopover>
       )}
       {onComment && <IconButton icon="comment" label="Comment on object" onClick={onComment} tipSide={tipSide} />}
       <Separator />

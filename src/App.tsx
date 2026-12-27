@@ -6,17 +6,20 @@ import { BoardCanvas } from './features/board/BoardCanvas'
 import { BoardToolbar, type Tool } from './features/board/BoardToolbar'
 import {
   getMovementIds,
+  isBoxObject,
   type BoardAction,
   type BoardState,
   type CanvasObject,
   type ConnectorEndpoint,
   type ObjectStylePatch,
+  type ShapeKind,
 } from './features/board/model'
+import { clickBounds, makeBox } from './features/board/shapes'
+import { arrangeMoves, connectedCopy, type ArrangeCommand, type Side } from './features/board/layoutTools'
 import {
   getConnectorPoints,
   getObjectBounds,
   type Bounds,
-  type WorldPoint,
 } from './features/board/geometry'
 import { boardHistoryReducer, createBoardHistory } from './features/board/boardHistory'
 import { cloneClipboard, createClipboard, type BoardClipboard } from './features/board/boardOperations'
@@ -37,6 +40,7 @@ export default function App({ document }: { document: BoardDocument }) {
   const board = history.present
   const { blocker, error: storageError, flush, status: saveStatus } = useBoardSave(document, board)
   const [activeTool, setActiveTool] = useState<Tool>('select')
+  const [shapeKind, setShapeKind] = useState<ShapeKind>('rectangle')
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [viewport, setViewport] = useState<Viewport>({ x: 0, y: 0, scale: 1 })
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
@@ -79,87 +83,26 @@ export default function App({ document }: { document: BoardDocument }) {
   const updateBoard = (action: BoardAction, group?: string) => updateBoards([action], group)
   const closeHistoryGroup = () => dispatch({ type: 'history/closeGroup' })
 
-  const createObject = (tool: Tool, point: WorldPoint): string => {
-    const id = crypto.randomUUID()
-    const style = {
-      fill: '#f6e8b6',
-      stroke: '#e5d7a8',
-      strokeWidth: 1,
-      textColor: '#28272e',
-      fontSize: 15,
-      textAlign: 'left' as const,
-    }
-    let object: CanvasObject
-
-    switch (tool) {
-      case 'sticky':
-        object = { ...style, id, type: 'sticky', x: point.x, y: point.y, w: 220, h: 160, text: '' }
-        break
-      case 'rectangle':
-        object = {
-          ...style,
-          id,
-          type: 'rectangle',
-          x: point.x,
-          y: point.y,
-          w: 180,
-          h: 120,
-          text: '',
-          fill: '#fffefa',
-          stroke: '#aaa6b4',
-        }
-        break
-      case 'ellipse':
-        object = {
-          ...style,
-          id,
-          type: 'ellipse',
-          x: point.x,
-          y: point.y,
-          w: 180,
-          h: 120,
-          text: '',
-          fill: '#fffefa',
-          stroke: '#aaa6b4',
-        }
-        break
-      case 'text':
-        object = {
-          id,
-          type: 'text',
-          x: point.x,
-          y: point.y,
-          w: 240,
-          h: 64,
-          text: 'Text',
-          textColor: '#28272e',
-          fontSize: 20,
-          textAlign: 'left',
-        }
-        break
-      case 'frame':
-        object = {
-          ...style,
-          id,
-          type: 'frame',
-          x: point.x,
-          y: point.y,
-          w: 480,
-          h: 320,
-          text: 'Frame',
-          fill: '#fffefa',
-          stroke: '#aaa6b4',
-        }
-        break
-      case 'select':
-      case 'hand':
-      case 'connector':
-      case 'arrow':
-        throw new Error(`Tool ${tool} does not create a box object.`)
-    }
-
+  const createObject = (tool: Tool, bounds: Bounds): string => {
+    const { x, y, w, h } = bounds
+    const object = makeBox(tool, { x, y }, undefined, { w, h, ...(tool === 'rectangle' ? { shape: shapeKind } : {}) })
+    if (!object) throw new Error(`Tool ${tool} does not create a box object.`)
     updateBoard({ type: 'object/added', object })
-    return id
+    setActiveTool('select')
+    return object.id
+  }
+
+  const quickConnect = (sourceId: string, side: Side): string | undefined => {
+    const source = board.objects.find((object) => object.id === sourceId)
+    if (!source || !isBoxObject(source)) return undefined
+    const added = connectedCopy(source, side, board.objects)
+    updateBoard({ type: 'objects/added', objects: added })
+    return added[0].id
+  }
+
+  const arrangeSelection = (command: ArrangeCommand) => {
+    const objects = board.objects.filter((object) => selectedIds.includes(object.id))
+    updateBoards(arrangeMoves(objects, command).map((move) => ({ type: 'objects/moved' as const, ids: [move.id], dx: move.dx, dy: move.dy })))
   }
 
   const createConnector = (
@@ -232,7 +175,7 @@ export default function App({ document }: { document: BoardDocument }) {
       { x: window.innerWidth / 2, y: window.innerHeight / 2 },
       viewport,
     )
-    const id = createObject('sticky', point)
+    const id = createObject('sticky', clickBounds('sticky', point))
     setSelectedIds([id])
   }
 
@@ -472,6 +415,8 @@ export default function App({ document }: { document: BoardDocument }) {
         }
         onCreateConnector={createConnector}
         onCreateObject={createObject}
+        onQuickConnect={quickConnect}
+        shapeKind={shapeKind}
         onMoveObjects={moveObjects}
         onResizeObject={resizeObject}
         onSelect={setSelectedIds}
@@ -559,7 +504,7 @@ export default function App({ document }: { document: BoardDocument }) {
         </section>
       )}
 
-      <BoardToolbar activeTool={activeTool} onChange={setActiveTool} />
+      <BoardToolbar activeTool={activeTool} onChange={setActiveTool} onShapeKindChange={setShapeKind} shapeKind={shapeKind} />
       {selectionBounds && (
         <SelectionToolbar
           bounds={selectionBounds}
@@ -570,6 +515,8 @@ export default function App({ document }: { document: BoardDocument }) {
           onDelete={deleteSelection}
           onDuplicate={duplicateSelection}
           onLayerChange={changeSelectionLayer}
+          onArrange={arrangeSelection}
+          onResize={selectedObject ? (bounds) => updateBoard({ type: 'object/geometryChanged', id: selectedObject.id, ...bounds }) : undefined}
           viewport={viewport}
         />
       )}
@@ -604,11 +551,14 @@ function KeyboardShortcutsPanel({ onClose }: { onClose: () => void }) {
     ['Select and move', 'V'],
     ['Pan canvas', 'H or Space'],
     ['Sticky note', 'N'],
-    ['Rectangle', 'R'],
+    ['Shape (pick one from the toolbar)', 'R'],
+    ['Draw at any size', 'Drag; Shift keeps equal sides, Alt draws from the center'],
     ['Ellipse', 'O'],
     ['Text', 'T'],
     ['Connector / arrow / frame', 'L / A / F'],
     ['Edit selected text', 'Enter'],
+    ['Add a connected shape', 'Click a + handle; drag it to draw an arrow'],
+    ['Move without snapping', 'Hold Ctrl/Cmd while dragging'],
     ['Zoom in / out / 100%', 'Ctrl/Cmd + / − / 0'],
     ['Fit all / selection', 'Shift + 1 / Shift + 2'],
     ['Pan with trackpad', 'Two-finger scroll; pinch zooms'],

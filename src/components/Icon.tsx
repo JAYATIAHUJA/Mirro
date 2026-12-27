@@ -49,6 +49,16 @@ export type IconName =
   | 'template'
   | 'map'
   | 'export'
+  | 'align-obj-left'
+  | 'align-obj-center'
+  | 'align-obj-right'
+  | 'align-obj-top'
+  | 'align-obj-middle'
+  | 'align-obj-bottom'
+  | 'distribute-h'
+  | 'distribute-v'
+  | 'tidy'
+  | 'size'
 
 interface IconProps {
   name: IconName
@@ -168,5 +178,25 @@ export function Icon({ name, className = 'h-5 w-5' }: IconProps) {
       return <svg {...shared}><path d="m3.5 6.5 5.5-2.5 6 2.5 5.5-2.5v13.5L15 20l-6-2.5-5.5 2.5V6.5Z" /><path d="M9 4v13.5M15 6.5V20" /></svg>
     case 'export':
       return <svg {...shared}><path d="M12 15V4M7.5 8.5 12 4l4.5 4.5" /><path d="M5 13v5.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V13" /></svg>
+    case 'align-obj-left':
+      return <svg {...shared}><path d="M5 4v16" /><rect x="8" y="6" width="11" height="4" rx="1" /><rect x="8" y="14" width="7" height="4" rx="1" /></svg>
+    case 'align-obj-center':
+      return <svg {...shared}><path d="M12 4v16" /><rect x="6" y="6" width="12" height="4" rx="1" /><rect x="8" y="14" width="8" height="4" rx="1" /></svg>
+    case 'align-obj-right':
+      return <svg {...shared}><path d="M19 4v16" /><rect x="5" y="6" width="11" height="4" rx="1" /><rect x="9" y="14" width="7" height="4" rx="1" /></svg>
+    case 'align-obj-top':
+      return <svg {...shared}><path d="M4 5h16" /><rect x="6" y="8" width="4" height="11" rx="1" /><rect x="14" y="8" width="4" height="7" rx="1" /></svg>
+    case 'align-obj-middle':
+      return <svg {...shared}><path d="M4 12h16" /><rect x="6" y="6" width="4" height="12" rx="1" /><rect x="14" y="8" width="4" height="8" rx="1" /></svg>
+    case 'align-obj-bottom':
+      return <svg {...shared}><path d="M4 19h16" /><rect x="6" y="5" width="4" height="11" rx="1" /><rect x="14" y="9" width="4" height="7" rx="1" /></svg>
+    case 'distribute-h':
+      return <svg {...shared}><path d="M4 4v16M20 4v16" /><rect x="9.5" y="7" width="5" height="10" rx="1" /></svg>
+    case 'distribute-v':
+      return <svg {...shared}><path d="M4 4h16M4 20h16" /><rect x="7" y="9.5" width="10" height="5" rx="1" /></svg>
+    case 'tidy':
+      return <svg {...shared}><rect x="4.5" y="4.5" width="6" height="6" rx="1" /><rect x="13.5" y="4.5" width="6" height="6" rx="1" /><rect x="4.5" y="13.5" width="6" height="6" rx="1" /><rect x="13.5" y="13.5" width="6" height="6" rx="1" /></svg>
+    case 'size':
+      return <svg {...shared}><path d="M4 9V4h5M20 15v5h-5M4 4l6 6M20 20l-6-6" /></svg>
   }
 }

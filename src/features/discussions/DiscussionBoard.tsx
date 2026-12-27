@@ -22,7 +22,8 @@ import {
   boundsOf, clipboardText, MIRRO_CLIPBOARD_TYPE, objectsFromText, parseClipboard, pasteClipboard, serializeClipboard,
 } from '../board/pasteContent'
 import { fontShortcut, stepFontSize, TOOL_KEYS, viewShortcut, type ViewCommand } from '../board/viewShortcuts'
-import type { BoardAction, CanvasObject, ObjectStylePatch } from '../board/model'
+import { isBoxObject, type BoardAction, type CanvasObject, type ObjectStylePatch, type ShapeKind } from '../board/model'
+import { arrangeMoves, connectedCopy, type ArrangeCommand } from '../board/layoutTools'
 import { VoiceSticky } from './VoiceSticky'
 import { api, older, type Board, type Detail, type Inbox, type Member, type Notice, type Thread, type Threads, type User } from './api'
 import { useDiscussionEvents } from './useDiscussionEvents'
@@ -89,6 +90,7 @@ function WorkspaceBoard({ initialBoard, user }: { initialBoard: Board; user: Use
   const [canvasBusy, setCanvasBusy] = useState(false)
   const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 })
   const [stickyFill, setStickyFill] = useState<string>()
+  const [shapeKind, setShapeKind] = useState<ShapeKind>('rectangle')
   const [toast, setToast] = useState('')
   const [revision, invalidate] = useState(0)
   const [inboxRevision, invalidateInbox] = useState(0)
@@ -168,8 +170,8 @@ function WorkspaceBoard({ initialBoard, user }: { initialBoard: Board; user: Use
     }
   }
   // New sticky notes reuse the last sticky colour the user picked, as in FigJam.
-  const sticky = (point: WorldPoint, text?: string) => {
-    const object = makeBox('sticky', point, text)
+  const sticky = (point: WorldPoint, text?: string, size?: { w: number; h: number }) => {
+    const object = makeBox('sticky', point, text, size)
     return object && stickyFill && object.type === 'sticky' ? { ...object, fill: stickyFill } : object
   }
   const applyStyle = (style: ObjectStylePatch, continuous = false) => {
@@ -181,6 +183,10 @@ function WorkspaceBoard({ initialBoard, user }: { initialBoard: Board; user: Use
     if (!selectedObjects.length) return
     edit({ type: 'objects/deleted', ids: selection })
     select([])
+  }
+  const arrange = (command: ArrangeCommand) => {
+    const moves = arrangeMoves(selectedObjects, command)
+    if (moves.length) edit(moves.map(move => ({ type: 'objects/moved' as const, ids: [move.id], dx: move.dx, dy: move.dy })))
   }
   const duplicate = () => {
     const source = createClipboard(scene, selection)
@@ -465,12 +471,21 @@ function WorkspaceBoard({ initialBoard, user }: { initialBoard: Board; user: Use
         <BoardCanvas board={scene} interactive readOnly={!canEdit}
           activeTool={canEdit || tool === 'hand' ? tool : 'select'} selectedIds={selection} viewport={viewport}
           onSelect={select} onViewportChange={setViewport}
-          onCreateObject={(shape, point) => {
-            const object = shape === 'sticky' ? sticky(point) : makeBox(shape, point)
+          shapeKind={shapeKind}
+          onCreateObject={(kind, { x, y, w, h }) => {
+            const object = kind === 'sticky' ? sticky({ x, y }, undefined, { w, h })
+              : makeBox(kind, { x, y }, undefined, { w, h, ...(kind === 'rectangle' ? { shape: shapeKind } : {}) })
             if (!object) return ''
             edit({ type: 'object/added', object })
             setTool('select')
             return object.id
+          }}
+          onQuickConnect={(id, side) => {
+            const source = objectIndex.get(id)
+            if (!source || !isBoxObject(source)) return undefined
+            const added = connectedCopy(source, side, objects)
+            edit({ type: 'objects/added', objects: added })
+            return added[0].id
           }} onCreateConnector={(start, end, arrow) => {
             const id = crypto.randomUUID()
             edit({ type: 'object/added', object: { id, type: 'connector', text: '', start, end,
@@ -485,12 +500,15 @@ function WorkspaceBoard({ initialBoard, user }: { initialBoard: Board; user: Use
           onConnectorEndpointChange={(id, endpointName, endpoint) => edit({ type: 'connector/endpointChanged', id, endpointName, endpoint })}
           onTextChange={(id, text) => edit({ type: 'object/textChanged', id, text })}
           onTextEditEnd={collaboration.closeGroup} onBusyChange={setCanvasBusy} onRegisterCancel={fn => { cancel.current = fn }} />
-        <BoardToolbar activeTool={canEdit || tool === 'hand' ? tool : 'select'} onChange={setTool} readOnly={!canEdit} />
+        <BoardToolbar activeTool={canEdit || tool === 'hand' ? tool : 'select'} onChange={setTool} readOnly={!canEdit}
+          shapeKind={shapeKind} onShapeKindChange={setShapeKind} />
         {selectionBounds && <SelectionToolbar bounds={selectionBounds} objects={selectedObjects} viewport={viewport} minTop={10}
           onChange={applyStyle} onCloseGroup={collaboration.closeGroup}
           onCopy={() => { clipboard.current = createClipboard(scene, selection); copiedText.current = null }}
           onDelete={deleteSelection} onDuplicate={duplicate}
           onLayerChange={direction => edit({ type: 'objects/layerChanged', ids: selection, direction })}
+          onArrange={arrange}
+          onResize={bounds => selectedObject && edit({ type: 'object/geometryChanged', id: selectedObject.id, ...bounds })}
           onComment={selectedObjects.length === 1 ? () => { setParams({}); setTab('discussion'); setPanelOpen(true) } : undefined} />}
         {synced && !objects.length && tool === 'select' && <section aria-label="Getting started" className="editor-empty discussion-empty">
           <h2>{canEdit ? 'Start with a template or a blank idea' : 'This board is empty'}</h2>
@@ -608,13 +626,15 @@ function WorkspaceBoard({ initialBoard, user }: { initialBoard: Board; user: Use
 }
 
 const shortcutGroups: [string, [string, string][]][] = [
-  ['Tools', [['Select', 'V'], ['Pan (hold)', 'H or Space'], ['Sticky note', 'N'], ['Text', 'T'], ['Rectangle / ellipse', 'R / O'],
-    ['Connector / arrow', 'L / A'], ['Frame', 'F'], ['Edit selected text', 'Enter']]],
+  ['Tools', [['Select', 'V'], ['Pan (hold)', 'H or Space'], ['Sticky note', 'N'], ['Text', 'T'], ['Shape / ellipse', 'R / O'],
+    ['Connector / arrow', 'L / A'], ['Frame', 'F'], ['Edit selected text', 'Enter'],
+    ['Draw at any size', 'Drag with a tool'], ['Equal sides / from centre', 'Hold Shift / Alt while drawing'],
+    ['Add a connected shape', 'Click a + handle'], ['Draw an arrow from a shape', 'Drag a + handle']]],
   ['View', [['Zoom in / out', 'Ctrl/⌘ + / −'], ['Zoom to 100%', 'Ctrl/⌘ 0'], ['Fit all / selection', 'Shift 1 / Shift 2'],
     ['Pan', 'Trackpad scroll or Shift + wheel'], ['Zoom', 'Mouse wheel, pinch, or Ctrl + scroll'], ['Toggle minimap', 'M']]],
   ['Edit', [['Copy / cut / paste', 'Ctrl/⌘ C / X / V'], ['Paste a list', 'One sticky per line'], ['Duplicate', 'Ctrl/⌘ D'],
     ['Nudge', 'Arrow keys (Shift ×10)'], ['Text size', 'Ctrl/⌘ Shift < / >'], ['Bring forward / back', 'Ctrl/⌘ ] / ['],
-    ['Keep ratio / resize from centre', 'Hold Shift / Alt'], ['Undo / redo', 'Ctrl/⌘ Z / Shift Z'], ['Select all', 'Ctrl/⌘ A'],
+    ['Keep ratio / resize from centre', 'Hold Shift / Alt'], ['Move without snapping', 'Hold Ctrl/⌘ while dragging'], ['Undo / redo', 'Ctrl/⌘ Z / Shift Z'], ['Select all', 'Ctrl/⌘ A'],
     ['Delete', 'Delete or Backspace']]],
 ]
 

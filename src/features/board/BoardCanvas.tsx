@@ -6,6 +6,7 @@ import {
   Group,
   Layer,
   Line,
+  Path,
   Rect,
   Stage,
   Text,
@@ -36,6 +37,9 @@ import {
   type ConnectorObject,
 } from './model'
 import type { Tool } from './BoardToolbar'
+import { clickBounds, cornerRadius, dashPattern, dragBounds, isBoxTool, isRectLike, objectTextArea, shapePath } from './shapes'
+import { canQuickConnect, SIDE_ANCHORS, SIDES, snapMove, snapTargets, type Side, type SnapGuide, type SnapTargets } from './layoutTools'
+import type { ShapeKind } from './model'
 
 const NOTE_HINT = 'Double-click to add a thought'
 const OBJECT_TEXT_INSET = 14
@@ -43,6 +47,7 @@ const CONNECTOR_BIND_DISTANCE = 24
 const SELECTION_INK = '#5546b8'
 const HANDLE_FILL = '#fffdfa'
 const BOARD_FONT = 'system-ui, "Segoe UI", sans-serif'
+const GUIDE_INK = '#e0457b'
 
 interface BoardCanvasProps {
   board: BoardState
@@ -51,7 +56,12 @@ interface BoardCanvasProps {
   activeTool: Tool
   selectedIds: string[]
   viewport: Viewport
-  onCreateObject: (tool: Tool, point: WorldPoint) => string
+  /** Creates a box filling the bounds the user drew (or the tool's default size for a click). */
+  onCreateObject: (tool: Tool, bounds: Bounds) => string
+  /** Outline used by the shape tool, for the drawing preview. */
+  shapeKind?: ShapeKind
+  /** Adds a connected copy of a box on one side; returns the new box id. */
+  onQuickConnect?: (sourceId: string, side: Side) => string | undefined
   onCreateConnector: (start: ConnectorEndpoint, end: ConnectorEndpoint, arrow: boolean) => string
   onMoveObjects: (ids: string[], dx: number, dy: number) => void
   onResizeObject: (id: string, bounds: Bounds, fontSize?: number) => void
@@ -84,7 +94,9 @@ interface CanvasInteractions {
   beginObjectDrag: (object: CanvasObject, event: KonvaEventObject<MouseEvent>, position: WorldPoint) => void
   beginConnectorFromObject: (event: KonvaEventObject<MouseEvent>) => void
   finishDrag: () => void
-  moveDrag: (id: string, x: number, y: number) => void
+  /** Returns the snapped position the dragged node should take. */
+  moveDrag: (id: string, x: number, y: number, free: boolean) => WorldPoint | null
+  beginQuickConnect: (sourceId: string, side: Side, event: KonvaEventObject<MouseEvent>) => void
   editText: (id: string) => void
   moveConnectorBody: (id: string, dx: number, dy: number) => void
   moveEndpoint: (id: string, name: 'start' | 'end', point: WorldPoint) => void
@@ -104,6 +116,8 @@ export function BoardCanvas({
   selectedIds,
   viewport,
   onCreateObject,
+  shapeKind,
+  onQuickConnect,
   onCreateConnector,
   onMoveObjects,
   onResizeObject,
@@ -131,6 +145,11 @@ export function BoardCanvas({
   const [dragPreview, setDragPreview] = useState<DragPreview | null>(null)
   const [connectorPreview, setConnectorPreview] = useState<ConnectorPreview | null>(null)
   const [resizePreview, setResizePreview] = useState<ResizePreview | null>(null)
+  const drawGesture = useRef<MarqueeGesture | null>(null)
+  const [drawDraft, setDrawDraft] = useState<Bounds | null>(null)
+  const snapRef = useRef<{ moving: Bounds; targets: SnapTargets } | null>(null)
+  const [guides, setGuides] = useState<SnapGuide[]>([])
+  const quickRef = useRef<{ sourceId: string; side: Side; origin: WorldPoint } | null>(null)
   const scene = useMemo(() => buildCanvasScene(board.objects), [board.objects])
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds])
   const editingObject = board.objects.find((object) => object.id === editingObjectId)
@@ -148,7 +167,7 @@ export function BoardCanvas({
     })
     return () => cancelAnimationFrame(frame)
   }, [editingObjectId])
-  const busy = Boolean(editingObject || marquee || dragPreview || connectorPreview || resizePreview)
+  const busy = Boolean(editingObject || marquee || dragPreview || connectorPreview || resizePreview || drawDraft)
   useLayoutEffect(() => onBusyChange(busy), [busy, onBusyChange])
   const selectedObject = selectedIds.length === 1
     ? board.objects.find((object) => object.id === selectedIds[0])
@@ -177,6 +196,9 @@ export function BoardCanvas({
     connectorGesture.current = null
     pendingTextEdit.current = null
     dragOrigin.current = null
+    drawGesture.current = null
+    snapRef.current = null
+    quickRef.current = null
     didMarquee.current = false
     groupRefs.current.forEach((node) => node.stopDrag())
     transformerRef.current?.stopTransform()
@@ -186,6 +208,8 @@ export function BoardCanvas({
     setDragPreview(null)
     setConnectorPreview(null)
     setResizePreview(null)
+    setDrawDraft(null)
+    setGuides([])
   }, [])
 
   useEffect(() => {
@@ -257,7 +281,15 @@ export function BoardCanvas({
       return
     }
     const ids = getMovementIds(board, nextIds)
-    dragOrigin.current = { id: object.id, ids, idSet: new Set(ids), x: position.x, y: position.y }
+    const idSet = new Set(ids)
+    dragOrigin.current = { id: object.id, ids, idSet, x: position.x, y: position.y }
+    // Snap against what is on screen: off-screen objects can't be seen to line up with.
+    const moving = ids.flatMap((id) => scene.targets.get(id) ?? [])
+    const visible = getCanvasView(viewport, dimensions.width, dimensions.height)
+    snapRef.current = moving.length ? {
+      moving: unionBounds(moving),
+      targets: snapTargets([...scene.targets.values()].filter((item) => !idSet.has(item.id) && isBoxInView(item, visible, null))),
+    } : null
   }
 
   const handleWheel = (event: KonvaEventObject<WheelEvent>) => {
@@ -284,10 +316,8 @@ export function BoardCanvas({
     } else if (activeTool === 'connector' || activeTool === 'arrow') {
       connectorGesture.current = { start: point, current: point }
       setConnectorDraft({ start: point, current: point })
-    } else if (activeTool !== 'hand') {
-      const id = onCreateObject(activeTool, point)
-      onSelect([id])
-      if (activeTool === 'text') pendingTextEdit.current = id
+    } else if (isBoxTool(activeTool)) {
+      drawGesture.current = { start: point, current: point }
     }
   }
 
@@ -301,10 +331,22 @@ export function BoardCanvas({
     setConnectorDraft(gesture)
   }
 
-  const updateCanvasGesture = (stage: KonvaStage) => {
-    if (!marqueeGesture.current && !connectorGesture.current) return
+  const drawnBounds = (gesture: MarqueeGesture, point: WorldPoint, event?: MouseEvent): Bounds | null => {
+    if (!isBoxTool(activeTool)) return null
+    const dragged = Math.hypot(point.x - gesture.start.x, point.y - gesture.start.y) * viewport.scale > 4
+    return dragged
+      ? dragBounds(gesture.start, point, { square: event?.shiftKey, fromCenter: event?.altKey })
+      : null
+  }
+
+  const updateCanvasGesture = (stage: KonvaStage, event?: MouseEvent) => {
+    if (!marqueeGesture.current && !connectorGesture.current && !drawGesture.current) return
     const point = worldPointer(stage)
     if (!point) return
+    if (drawGesture.current) {
+      drawGesture.current = { ...drawGesture.current, current: point }
+      setDrawDraft(drawnBounds(drawGesture.current, point, event))
+    }
     if (marqueeGesture.current) {
       const gesture = { ...marqueeGesture.current, current: point }
       marqueeGesture.current = gesture
@@ -317,8 +359,20 @@ export function BoardCanvas({
     }
   }
 
-  const finishCanvasGesture = (stage: KonvaStage) => {
+  const finishCanvasGesture = (stage: KonvaStage, event?: MouseEvent) => {
     const point = worldPointer(stage)
+    const draw = drawGesture.current
+    drawGesture.current = null
+    setDrawDraft(null)
+    if (draw && point && isBoxTool(activeTool)) {
+      const bounds = drawnBounds(draw, point, event) ?? clickBounds(activeTool, draw.start, shapeKind)
+      const id = onCreateObject(activeTool, bounds)
+      if (id) {
+        onSelect([id])
+        // Like Miro and FigJam, a new box is ready for typing straight away.
+        if (activeTool !== 'frame') pendingTextEdit.current = id
+      }
+    }
     const selectionGesture = marqueeGesture.current
     if (selectionGesture && point) {
       const bounds = normalizedBounds(selectionGesture.start, point)
@@ -339,7 +393,25 @@ export function BoardCanvas({
     }
 
     const lineGesture = connectorGesture.current
-    if (lineGesture && point && Math.hypot(point.x - lineGesture.start.x, point.y - lineGesture.start.y) > 8 / viewport.scale) {
+    const quick = quickRef.current
+    quickRef.current = null
+    if (quick && lineGesture) {
+      const dragged = point && Math.hypot(point.x - quick.origin.x, point.y - quick.origin.y) * viewport.scale > 8
+      if (dragged) {
+        const id = onCreateConnector(
+          { kind: 'bound', targetId: quick.sourceId, anchor: SIDE_ANCHORS[quick.side] },
+          endpointAt(point),
+          true,
+        )
+        onSelect([id])
+      } else {
+        const id = onQuickConnect?.(quick.sourceId, quick.side)
+        if (id) {
+          onSelect([id])
+          pendingTextEdit.current = id
+        }
+      }
+    } else if (lineGesture && point && Math.hypot(point.x - lineGesture.start.x, point.y - lineGesture.start.y) > 8 / viewport.scale) {
       const id = onCreateConnector(
         endpointAt(lineGesture.start),
         endpointAt(point),
@@ -358,12 +430,21 @@ export function BoardCanvas({
     }
   }
 
-  const moveDrag = (id: string, x: number, y: number) => {
+  const moveDrag = (id: string, x: number, y: number, free: boolean) => {
     const origin = dragOrigin.current
-    if (origin?.id !== id) return
-    const preview = { id, ids: origin.idSet, dx: x - origin.x, dy: y - origin.y }
+    if (origin?.id !== id) return null
+    let dx = x - origin.x, dy = y - origin.y
+    const snap = snapRef.current
+    if (snap && !free) {
+      const snapped = snapMove(snap.moving, dx, dy, snap.targets, 6 / viewport.scale)
+      dx = snapped.dx
+      dy = snapped.dy
+      setGuides(snapped.guides)
+    } else setGuides([])
+    const preview = { id, ids: origin.idSet, dx, dy }
     latestDragPreview.current = preview
     setDragPreview(preview)
+    return { x: origin.x + dx, y: origin.y + dy }
   }
 
   const finishDrag = () => {
@@ -373,8 +454,10 @@ export function BoardCanvas({
       onMoveObjects(origin.ids, preview.dx, preview.dy)
     }
     dragOrigin.current = null
+    snapRef.current = null
     latestDragPreview.current = null
     setDragPreview(null)
+    setGuides([])
   }
 
   const resizeSelected = () => {
@@ -402,6 +485,17 @@ export function BoardCanvas({
       beginConnectorFromObject,
       finishDrag,
       moveDrag,
+      beginQuickConnect(sourceId, side, event) {
+        event.cancelBubble = true
+        const object = scene.targets.get(sourceId)
+        const stage = event.target.getStage()
+        const origin = stage ? worldPointer(stage) : null
+        if (!object || !origin) return
+        const anchor = SIDE_ANCHORS[side]
+        const start = { x: object.x + object.w * anchor.u, y: object.y + object.h * anchor.v }
+        quickRef.current = { sourceId, side, origin }
+        connectorGesture.current = { start, current: start }
+      },
       editText(id) {
         if (readOnly) return
         onSelect([id])
@@ -517,11 +611,11 @@ export function BoardCanvas({
           }}
           onMouseMove={(event) => {
             const stage = event.target.getStage()
-            if (stage) updateCanvasGesture(stage)
+            if (stage) updateCanvasGesture(stage, event.evt)
           }}
           onMouseUp={(event) => {
             const stage = event.target.getStage()
-            if (stage) finishCanvasGesture(stage)
+            if (stage) finishCanvasGesture(stage, event.evt)
           }}
           onWheel={handleWheel}
           scaleX={viewport.scale}
@@ -544,6 +638,18 @@ export function BoardCanvas({
                 {...marquee}
               />
             )}
+            {drawDraft && isBoxTool(activeTool) && (
+              <DrawPreview bounds={drawDraft} shape={activeTool === 'rectangle' ? shapeKind : undefined} tool={activeTool} viewportScale={viewport.scale} />
+            )}
+            {guides.map((guide, index) => (
+              <Line
+                key={index}
+                listening={false}
+                points={guide.axis === 'x' ? [guide.at, guide.from, guide.at, guide.to] : [guide.from, guide.at, guide.to, guide.at]}
+                stroke={GUIDE_INK}
+                strokeWidth={1 / viewport.scale}
+              />
+            ))}
             {connectorDraft && (
               <Line
                 dash={[7 / viewport.scale, 5 / viewport.scale]}
@@ -593,6 +699,10 @@ export function BoardCanvas({
                 rotateEnabled={false}
               />
             )}
+            {!readOnly && onQuickConnect && selectedObject && canQuickConnect(selectedObject) &&
+              activeTool === 'select' && editingObjectId === null && !dragPreview && !resizePreview && (
+              <QuickConnectHandles interactions={interactionsRef} object={selectedObject} viewportScale={viewport.scale} />
+            )}
           </Layer>
         </Stage>
       )}
@@ -617,10 +727,10 @@ export function BoardCanvas({
           }}
           placeholder={editingObject.type === 'sticky' ? NOTE_HINT : ''}
           style={{
-            left: viewport.x + (editingObject.x + textInset(editingObject)) * viewport.scale,
-            top: viewport.y + (editingObject.y + textInset(editingObject)) * viewport.scale,
-            width: Math.max(24, (editingObject.w - textInset(editingObject) * 2) * viewport.scale),
-            height: Math.max(24, (editingObject.h - textInset(editingObject) * 2) * viewport.scale),
+            left: viewport.x + (editingObject.x + editorArea(editingObject).x) * viewport.scale,
+            top: viewport.y + (editingObject.y + editorArea(editingObject).y) * viewport.scale,
+            width: Math.max(24, editorArea(editingObject).w * viewport.scale),
+            height: Math.max(24, editorArea(editingObject).h * viewport.scale),
             fontSize: Math.max(9, editingObject.fontSize * viewport.scale),
             color: editingObject.textColor,
             textAlign: editingObject.textAlign,
@@ -653,6 +763,8 @@ const CanvasBox = memo(function CanvasBox({
   const emphasized = selected || (hovered && activeTool === 'select' && !editing)
   const visualText = object.text || (object.type === 'sticky' ? NOTE_HINT : '')
   const textOpacity = object.text || object.type === 'sticky' ? 1 : 0.82
+  const dash = object.type !== 'text' ? dashPattern(object.strokeStyle, object.strokeWidth) : undefined
+  const textArea = objectTextArea(object)
 
   return (
     <Group
@@ -667,7 +779,9 @@ const CanvasBox = memo(function CanvasBox({
       }}
       onDragMove={(event) => {
         if (event.target === event.currentTarget) {
-          interactions.current?.moveDrag(object.id, event.target.x(), event.target.y())
+          const free = event.evt.ctrlKey || event.evt.metaKey
+          const snapped = interactions.current?.moveDrag(object.id, event.target.x(), event.target.y(), free)
+          if (snapped) event.target.position(snapped)
         }
       }}
       onMouseUp={(event) => {
@@ -695,17 +809,32 @@ const CanvasBox = memo(function CanvasBox({
           width={object.w}
         />
       )}
-      {object.type === 'rectangle' && (
+      {object.type === 'rectangle' && (isRectLike(object.shape) ? (
         <Rect
+          cornerRadius={cornerRadius(object.shape, object.w, object.h)}
+          dash={dash}
           fill={object.fill}
           height={object.h}
+          lineCap="round"
           stroke={emphasized ? SELECTION_INK : object.stroke}
           strokeWidth={emphasized ? 1.35 / viewportScale : object.strokeWidth}
           width={object.w}
         />
-      )}
+      ) : (
+        <Path
+          data={shapePath(object.shape, object.w, object.h)}
+          dash={dash}
+          fill={object.fill}
+          lineCap="round"
+          lineJoin="round"
+          stroke={emphasized ? SELECTION_INK : object.stroke}
+          strokeWidth={emphasized ? 1.35 / viewportScale : object.strokeWidth}
+        />
+      ))}
       {object.type === 'ellipse' && (
         <Ellipse
+          dash={dash}
+          lineCap="round"
           fill={object.fill}
           height={object.h}
           stroke={emphasized ? SELECTION_INK : object.stroke}
@@ -748,15 +877,15 @@ const CanvasBox = memo(function CanvasBox({
           fill={object.text ? object.textColor : '#827a65'}
           fontFamily={BOARD_FONT}
           fontSize={object.fontSize}
-          height={Math.max(1, object.h - textInset(object) * 2)}
+          height={textArea.h}
           listening={false}
           lineHeight={1.4}
           opacity={textOpacity}
           text={visualText}
           verticalAlign={object.type === 'sticky' ? 'top' : 'middle'}
-          width={Math.max(1, object.w - textInset(object) * 2)}
-          x={textInset(object)}
-          y={textInset(object)}
+          width={textArea.w}
+          x={textArea.x}
+          y={textArea.y}
         />
       )}
       {object.type === 'text' && (
@@ -823,6 +952,7 @@ const CanvasConnector = memo(function CanvasConnector({
     endPoint.y - connectorBounds.y,
   ]
   const hitPadding = 12 / viewportScale
+  const dash = dashPattern(connector.strokeStyle, connector.strokeWidth)?.map((value) => value / viewportScale)
   const finishBodyDrag = (event: KonvaEventObject<DragEvent>) => {
     if (!showHandles) return
     const dx = event.target.x()
@@ -841,7 +971,9 @@ const CanvasConnector = memo(function CanvasConnector({
       }}
       onDragMove={(event) => {
         if (event.target === event.currentTarget) {
-          interactions.current?.moveDrag(connector.id, event.target.x(), event.target.y())
+          const free = event.evt.ctrlKey || event.evt.metaKey
+          const snapped = interactions.current?.moveDrag(connector.id, event.target.x(), event.target.y(), free)
+          if (snapped) event.target.position(snapped)
         }
       }}
       onMouseUp={(event) => {
@@ -858,6 +990,8 @@ const CanvasConnector = memo(function CanvasConnector({
           draggable={showHandles && activeTool === 'select' && !editing}
           hitStrokeWidth={hitPadding}
           onDragEnd={finishBodyDrag}
+          dash={dash}
+          lineCap="round"
           pointerAtBeginning={false}
           pointerLength={10 / viewportScale}
           pointerWidth={9 / viewportScale}
@@ -867,8 +1001,10 @@ const CanvasConnector = memo(function CanvasConnector({
         />
       ) : (
         <Line
+          dash={dash}
           draggable={showHandles && activeTool === 'select' && !editing}
           hitStrokeWidth={hitPadding}
+          lineCap="round"
           onDragEnd={finishBodyDrag}
           points={points}
           stroke={emphasized ? SELECTION_INK : connector.stroke}
@@ -952,6 +1088,109 @@ function transformedBounds(node: KonvaNode, object: BoxObject): Bounds {
 
 function textInset(object: BoxObject): number {
   return object.type === 'frame' ? 12 : OBJECT_TEXT_INSET
+}
+
+function editorArea(object: BoxObject): Bounds {
+  if (object.type === 'rectangle') return objectTextArea(object)
+  const inset = textInset(object)
+  return { x: inset, y: inset, w: object.w - inset * 2, h: object.h - inset * 2 }
+}
+
+function unionBounds(items: readonly Bounds[]): Bounds {
+  const x = Math.min(...items.map((item) => item.x)), y = Math.min(...items.map((item) => item.y))
+  return {
+    x, y,
+    w: Math.max(...items.map((item) => item.x + item.w)) - x,
+    h: Math.max(...items.map((item) => item.y + item.h)) - y,
+  }
+}
+
+function DrawPreview({ bounds, tool, shape, viewportScale }: { bounds: Bounds; tool: Tool; shape?: ShapeKind; viewportScale: number }) {
+  const common = {
+    dash: [6 / viewportScale, 4 / viewportScale],
+    fill: 'rgba(85, 70, 184, 0.07)',
+    listening: false,
+    stroke: SELECTION_INK,
+    strokeWidth: 1.25 / viewportScale,
+  }
+  return (
+    <Group listening={false} x={bounds.x} y={bounds.y}>
+      {tool === 'ellipse' ? <Ellipse {...common} radiusX={bounds.w / 2} radiusY={bounds.h / 2} x={bounds.w / 2} y={bounds.h / 2} />
+        : tool === 'rectangle' && !isRectLike(shape) ? <Path {...common} data={shapePath(shape, bounds.w, bounds.h)} />
+        : <Rect {...common} cornerRadius={tool === 'rectangle' ? cornerRadius(shape, bounds.w, bounds.h) : 4} height={bounds.h} width={bounds.w} />}
+      <Text
+        fill={SELECTION_INK}
+        fontFamily={BOARD_FONT}
+        fontSize={11 / viewportScale}
+        listening={false}
+        text={`${Math.round(bounds.w)} × ${Math.round(bounds.h)}`}
+        x={bounds.w + 6 / viewportScale}
+        y={bounds.h + 4 / viewportScale}
+      />
+    </Group>
+  )
+}
+
+function QuickConnectHandles({ object, viewportScale, interactions }: {
+  object: BoxObject
+  viewportScale: number
+  interactions: RefObject<CanvasInteractions | null>
+}) {
+  const offset = 22 / viewportScale
+  return (
+    <>
+      {SIDES.map((side) => {
+        const anchor = SIDE_ANCHORS[side]
+        const x = object.x + object.w * anchor.u + (anchor.u === 1 ? offset : anchor.u === 0 ? -offset : 0)
+        const y = object.y + object.h * anchor.v + (anchor.v === 1 ? offset : anchor.v === 0 ? -offset : 0)
+        return <QuickConnectHandle interactions={interactions} key={side} objectId={object.id} side={side} viewportScale={viewportScale} x={x} y={y} />
+      })}
+    </>
+  )
+}
+
+function QuickConnectHandle({ objectId, side, x, y, viewportScale, interactions }: {
+  objectId: string
+  side: Side
+  x: number
+  y: number
+  viewportScale: number
+  interactions: RefObject<CanvasInteractions | null>
+}) {
+  const [hovered, setHovered] = useState(false)
+  const radius = (hovered ? 9 : 7) / viewportScale
+  const arm = 3.5 / viewportScale
+  const ink = hovered ? HANDLE_FILL : SELECTION_INK
+  return (
+    <Group
+      name={`quick-connect-${side}`}
+      onMouseDown={(event) => interactions.current?.beginQuickConnect(objectId, side, event)}
+      onMouseEnter={(event) => {
+        setHovered(true)
+        const container = event.target.getStage()?.container()
+        if (container) container.style.cursor = 'pointer'
+      }}
+      onMouseLeave={(event) => {
+        setHovered(false)
+        const container = event.target.getStage()?.container()
+        if (container) container.style.cursor = ''
+      }}
+      x={x}
+      y={y}
+    >
+      <Circle
+        fill={hovered ? SELECTION_INK : HANDLE_FILL}
+        radius={radius}
+        shadowBlur={4 / viewportScale}
+        shadowColor="#302c21"
+        shadowOpacity={0.15}
+        stroke={SELECTION_INK}
+        strokeWidth={1.25 / viewportScale}
+      />
+      <Line listening={false} points={[-arm, 0, arm, 0]} stroke={ink} strokeWidth={1.5 / viewportScale} />
+      <Line listening={false} points={[0, -arm, 0, arm]} stroke={ink} strokeWidth={1.5 / viewportScale} />
+    </Group>
+  )
 }
 
 function editorLabel(object: BoxObject): string {
