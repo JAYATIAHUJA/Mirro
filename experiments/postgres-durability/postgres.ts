@@ -51,8 +51,10 @@ export async function startPostgres() {
   const remove = () => rm(work, { recursive: true, force: true, maxRetries: 4 })
   try {
     await writeFile(pw, `${password}\n`, { mode: 0o600, flag: 'wx' })
+    // Skip flushing the throwaway initial template; the running database below
+    // still has fsync and full_page_writes on for every tested transaction.
     await run(executable('initdb'), [
-      '-D', data, '-U', 'mirro_test', '--auth=scram-sha-256', `--pwfile=${pw}`, '--no-locale', '--encoding=UTF8',
+      '-D', data, '-U', 'mirro_test', '--auth=scram-sha-256', `--pwfile=${pw}`, '--no-locale', '--encoding=UTF8', '--no-sync',
     ], timeout)
     await rm(pw)
     await run(executable('pg_ctl'), [
