@@ -61,7 +61,7 @@ try {
   await step('template gallery filters by category and search', async () => {
     await page.getByRole('button', { name: 'Templates', exact: true }).click()
     await page.getByRole('button', { name: 'Strategy', exact: true }).click()
-    assert.equal(await page.locator('.template-card').count(), 2)
+    assert.equal(await page.locator('.template-card').count(), 5)
     await page.getByRole('button', { name: 'All', exact: true }).click()
     await page.getByPlaceholder('Search templates').fill('kanban')
     assert.equal(await page.locator('.template-card').count(), 1)
