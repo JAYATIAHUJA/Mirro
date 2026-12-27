@@ -5,13 +5,16 @@ import { Hocuspocus, type WebSocketLike } from '@hocuspocus/server'
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify'
 import type { Pool, PoolClient } from 'pg'
 import * as Y from 'yjs'
-import { sessionCookie, sessionDigest, sessionUser } from '../auth/sessions.ts'
+import { applyAwarenessUpdate, encodeAwarenessUpdate } from 'y-protocols/awareness'
+import { cookieOptions, sessionCookie, sessionDigest, sessionUser } from '../auth/sessions.ts'
 import { allows, boardAccess } from './access.ts'
-import { CanvasError, createObject, patchObject, project } from './canvas-model.ts'
+import { CanvasError, createApiObject, patchApiObject, projectApi } from './canvas-model.ts'
 import { canvasRole, createCanvasStore } from './canvas-store.ts'
 import { checkBrowserRequest } from '../auth/browser.ts'
 import { clusterEdit } from '../ai/cluster-edit.ts'
 import { BriefStale, generatedEdit } from '../ai/diagram-edit.ts'
+import { listVersions, restoreVersion, saveVersion } from './versions.ts'
+import { openRoomBus } from './room-bus.ts'
 
 const uuid = { type: 'string', pattern: '^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$' }
 const objectId = { type: 'string', pattern: '^[a-zA-Z0-9_-]{1,128}$' }
@@ -23,7 +26,7 @@ const body = { type: 'object', maxProperties: 16 }
 const limit = 256 * 1024
 const closed = { code: 4403, reason: 'Board access denied' }
 interface BoardParams { board_id: string }
-interface SocketContext { boardId: string; token: string }
+interface SocketContext { boardId: string; token: string; label?: string }
 
 function bearer(request: FastifyRequest) {
   const token = /^Bearer ([A-Za-z0-9_-]{43})$/i.exec(request.headers.authorization ?? '')?.[1]
@@ -36,21 +39,49 @@ export const canvasRoutes: FastifyPluginAsync<{ db: Pool; origin: string }> = as
   const store = createCanvasStore(db, id => {
     for (const socket of sockets.get(id) ?? []) socket.close(1011, 'Room requires recovery')
   })
+  const revisions = new WeakMap<Y.Doc, bigint>()
+  const refreshing = new Set<string>()
+  let bus: Awaited<ReturnType<typeof openRoomBus>> | undefined
+  const reportBus = () => app.log.warn('Realtime replica relay temporarily unavailable')
   const rooms = new Hocuspocus<SocketContext>({
     quiet: true,
     async onAuthenticate({ documentName, context, connectionConfig }) {
       if (documentName !== context.boardId || store.fenced(documentName)) throw closed
       const role = await canvasRole(db, documentName, context.token)
       if (!role) throw closed
+      const user = await sessionUser(db, context.token)
+      if (!user) throw closed
+      context.label = user.email.split('@')[0].slice(0, 40) || 'Board member'
       connectionConfig.readOnly = !allows(role, 'editCanvas')
     },
     async onLoadDocument({ documentName, document }) {
-      await store.load(documentName, document)
+      revisions.set(document, await store.load(documentName, document))
     },
     async beforeHandleMessage({ documentName, context, connection }) {
       const role = await canvasRole(db, documentName, context.token)
       if (!role || store.fenced(documentName)) throw closed
       connection.readOnly = !allows(role, 'editCanvas')
+    },
+    async beforeHandleAwareness({ context, document, connection, states, removedClients }) {
+      if (!context?.label || !connection) { states.clear(); removedClients.clear(); return }
+      const owned = document.getClients(connection)
+      for (const id of removedClients) if (!owned.has(id)) removedClients.delete(id)
+      let claimed = owned.size > 0
+      for (const [id, state] of states) {
+        if ((!owned.has(id) && (claimed || document.awareness.getStates().has(id))) || id === document.clientID) {
+          states.delete(id)
+          continue
+        }
+        claimed = true
+        const cursor = state.cursor as { x?: unknown; y?: unknown } | undefined
+        const valid = cursor && [cursor.x, cursor.y].every(n => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= 1e7)
+        states.set(id, { label: context.label, cursor: valid ? { x: cursor.x, y: cursor.y } : null })
+      }
+    },
+    async onAwarenessUpdate({ documentName, document, added, updated, removed, transactionOrigin }) {
+      if ((transactionOrigin as { source?: string } | null)?.source === 'redis') return
+      const ids = [...added, ...updated, ...removed]
+      if (ids.length && bus) bus.send(documentName, encodeAwarenessUpdate(document.awareness, ids))
     },
     async beforeSync({ documentName, document, connection, context, type, payload }) {
       // Yjs sync step 2 and update messages can both carry offline writes.
@@ -59,15 +90,45 @@ export const canvasRoutes: FastifyPluginAsync<{ db: Pool; origin: string }> = as
       try {
         await store.run(documentName, context.token, 'editCanvas', doc => {
           try { Y.applyUpdate(doc, payload) } catch { throw new CanvasError(400) }
-        }, bytes => Y.applyUpdate(document, bytes, { source: 'connection', connection }))
+        }, (bytes, staged, previous, next) => publish(documentName, document, bytes, staged, previous, next,
+          { source: 'connection', connection }))
       } catch {
         throw { code: 1011, reason: 'Update not accepted' }
       }
     },
   })
+  function publish(id: string, live: Y.Doc, bytes: Uint8Array, staged: Y.Doc, previous: bigint, next: bigint, origin: unknown) {
+    const update = revisions.get(live) === previous ? bytes : Y.encodeStateAsUpdate(staged, Y.encodeStateVector(live))
+    Y.applyUpdate(live, update, origin)
+    revisions.set(live, next)
+    bus?.send(id)
+  }
+  function reconcile(id: string) {
+    if (!rooms.documents.has(id) || refreshing.has(id) || store.fenced(id)) return
+    refreshing.add(id)
+    void store.ordered(id, async () => {
+      const doc = rooms.documents.get(id)
+      if (doc) revisions.set(doc, await store.load(id, doc, revisions.get(doc)))
+    }).catch(reportBus).finally(() => refreshing.delete(id))
+  }
+  const redisUrl = process.env.MIRRO_REDIS_URL
+  let repair: ReturnType<typeof setInterval> | undefined
+  if (redisUrl) {
+    bus = await openRoomBus(redisUrl, ({ boardId, presence }) => {
+      if (presence === undefined) reconcile(boardId)
+      else {
+        const doc = rooms.documents.get(boardId)
+        try {
+          if (doc) applyAwarenessUpdate(doc.awareness, Buffer.from(presence, 'base64'), { source: 'redis' })
+        } catch { reportBus() }
+      }
+    }, reportBus)
+    repair = setInterval(() => { for (const id of rooms.documents.keys()) reconcile(id) }, 2000)
+    repair.unref()
+  }
   await app.register(websocket, { options: { maxPayload: limit, perMessageDeflate: false } })
   app.addHook('onRequest', async (_request, reply) => { reply.header('Cache-Control', 'no-store') })
-  app.addHook('onClose', async () => { await rooms.destroy() })
+  app.addHook('onClose', async () => { clearInterval(repair); bus?.close(); await rooms.destroy(); store.destroy() })
 
   app.get<{ Params: BoardParams }>('/sync/:board_id', {
     websocket: true,
@@ -122,37 +183,60 @@ export const canvasRoutes: FastifyPluginAsync<{ db: Pool; origin: string }> = as
   })
 
   async function mutate<T>(id: string, token: string | undefined,
-    step: (doc: Y.Doc, client: PoolClient, actor: string) => T | Promise<T>) {
+    step: (doc: Y.Doc, client: PoolClient, actor: string) => T | Promise<T>, action: 'editCanvas' | 'manage' = 'editCanvas') {
     const user = await sessionUser(db, token)
     if (!user) throw new CanvasError(401)
     const role = (await boardAccess(db, user.id, id))?.role
     if (!role) throw new CanvasError(404)
-    if (!allows(role, 'editCanvas')) throw new CanvasError(403)
+    if (!allows(role, action)) throw new CanvasError(403)
     const live = await rooms.openDirectConnection(id)
     try {
-      return await store.run(id, token, 'editCanvas', step, bytes => {
-        Y.applyUpdate(live.document!, bytes, { source: 'local' })
-      })
+      return await store.run(id, token, action, step,
+        (bytes, staged, previous, next) => publish(id, live.document!, bytes, staged, previous, next, { source: 'local' }))
     } finally {
       await live.disconnect()
     }
   }
 
   app.get<{ Params: BoardParams }>('/boards/:board_id/objects', { schema: { params: boardParams } }, async request => ({
-    objects: await store.run(request.params.board_id, bearer(request), 'read', project),
+    objects: await store.run(request.params.board_id, bearer(request), 'read', projectApi),
   }))
   app.post<{ Params: BoardParams }>('/boards/:board_id/objects', {
     schema: { params: boardParams, body }, bodyLimit: 32 * 1024,
   }, async (request, reply) => {
     const id = randomUUID()
-    await mutate(request.params.board_id, bearer(request), doc => createObject(doc, id, request.body))
+    await mutate(request.params.board_id, bearer(request), doc => createApiObject(doc, id, request.body))
     return reply.code(201).send({ id })
   })
   app.patch<{ Params: BoardParams & { id: string } }>('/boards/:board_id/objects/:id', {
     schema: { params: itemParams, body }, bodyLimit: 32 * 1024,
   }, async (request, reply) => {
-    await mutate(request.params.board_id, bearer(request), doc => patchObject(doc, request.params.id, request.body))
+    await mutate(request.params.board_id, bearer(request), doc => patchApiObject(doc, request.params.id, request.body))
     return reply.code(204).send()
+  })
+
+  app.get<{ Params: BoardParams }>('/boards/:board_id/versions', { schema: { params: boardParams } }, request => {
+    const id = request.params.board_id
+    return store.run(id, request.cookies[sessionCookie], 'read', (_doc, client) => listVersions(client, id))
+  })
+  app.post<{ Params: BoardParams; Body: { label: string } }>('/boards/:board_id/versions', {
+    onRequest: checkBrowserRequest(origin),
+    schema: { params: boardParams, body: { type: 'object', required: ['label'], additionalProperties: false,
+      properties: { label: { type: 'string', minLength: 1, maxLength: 120 } } } },
+  }, async (request, reply) => {
+    const id = request.params.board_id, label = request.body.label.trim()
+    if (!label) throw new CanvasError(400)
+    const result = await store.run(id, request.cookies[sessionCookie], 'editCanvas',
+      (doc, client, actor) => saveVersion(client, doc, id, actor, label, 'manual'))
+    return reply.code(201).send(result)
+  })
+  app.post<{ Params: BoardParams & { versionId: string } }>('/boards/:board_id/versions/:versionId/restore', {
+    onRequest: checkBrowserRequest(origin),
+    schema: { params: { type: 'object', required: ['board_id', 'versionId'], properties: { board_id: uuid, versionId: uuid } } },
+  }, request => {
+    const { board_id, versionId } = request.params
+    return mutate(board_id, request.cookies[sessionCookie],
+      (doc, client, actor) => restoreVersion(client, doc, board_id, actor, versionId), 'manage')
   })
 
   for (const action of ['apply', 'undo'] as const) {
@@ -187,9 +271,15 @@ export const canvasRoutes: FastifyPluginAsync<{ db: Pool; origin: string }> = as
       })
   }
 
-  if (process.env.NODE_ENV === 'test' && process.env.MIRRO_ENABLE_EVAL === '1') {
+  if (process.env.MIRRO_ENABLE_EVAL === '1') {
     const roles = ['owner', 'editor', 'commenter', 'viewer'] as const
     const passwordHash = await hash(randomBytes(32))
+    app.post('/eval/browser-session', { onRequest: checkBrowserRequest(origin) }, async (request, reply) => {
+      const token = bearer(request)
+      const user = await sessionUser(db, token)
+      if (!user || user.email !== `eval-${user.id}@example.invalid`) throw new CanvasError(401)
+      return reply.setCookie(sessionCookie, token, { ...cookieOptions, maxAge: 3600 }).code(204).send()
+    })
     app.post('/eval/session', async () => {
       const id = randomUUID()
       const workspace = randomUUID()

@@ -20,6 +20,8 @@
     "@node-rs/argon2": "2.2.2",
     "fastify": "5.12.10",
     "pg": "8.23.1",
+    "redis": "5.10.0",
+    "y-protocols": "1.0.7",
     "yjs": "13.6.33"
   },
   "devDependencies": {

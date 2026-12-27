@@ -49,8 +49,9 @@ function validate(value: unknown): asserts value is Record<string, unknown> & { 
 }
 
 export const objectsOf = (doc: Y.Doc) => doc.getMap<Y.Map<unknown>>('objects')
+type Projected = Record<string, unknown> & { id: string; type: string; text: string }
 
-export function project(doc: Y.Doc) {
+export function project(doc: Y.Doc): Projected[] {
   const objects = objectsOf(doc)
   // Yjs can decode list entries into a map root when the peer declares a different type.
   if (doc.share.size !== 1 || objects._length || objects.size > 10_000 || doc.store.pendingStructs || doc.store.pendingDs) throw new CanvasError(400)
@@ -102,4 +103,62 @@ export function patchObject(doc: Y.Doc, id: string, input: unknown) {
       if (inserted) text.insert(offset, inserted)
     }
   })
+}
+
+type Point = { x: number; y: number }
+
+function point(value: unknown, byId: ReadonlyMap<string, Projected>): Point {
+  const end = value as { kind: 'free'; x: number; y: number } |
+    { kind: 'bound'; targetId: string; anchor: { u: number; v: number } }
+  if (end.kind === 'free') return { x: end.x, y: end.y }
+  const target = byId.get(end.targetId)
+  return target && target.type !== 'connector'
+    ? { x: Number(target.x) + Number(target.w) * end.anchor.u, y: Number(target.y) + Number(target.h) * end.anchor.v }
+    : { x: 0, y: 0 }
+}
+
+function connectorBox(a: Point, b: Point) {
+  return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y) }
+}
+
+export function projectApi(doc: Y.Doc) {
+  const objects = project(doc)
+  const byId = new Map(objects.map(object => [object.id, object]))
+  return objects.map(object => object.type === 'connector'
+    ? { ...object, ...connectorBox(point(object.start, byId), point(object.end, byId)) }
+    : object)
+}
+
+function readConnectorGeometry(input: Record<string, unknown>, fallback?: ReturnType<typeof connectorBox>) {
+  if ('start' in input || 'end' in input) throw new CanvasError(400)
+  const values = boxes.map(key => Object.hasOwn(input, key) ? input[key] : fallback?.[key as keyof typeof fallback])
+  if (!values.every(bounded) || values[2] < 0 || values[3] < 0) throw new CanvasError(400)
+  const [x, y, w, h] = values
+  const extras = Object.fromEntries(Object.entries(input).filter(([key]) => !boxes.includes(key)))
+  return { x, y, w, h, extras }
+}
+
+const free = (x: number, y: number) => ({ kind: 'free', x, y })
+
+export function createApiObject(doc: Y.Doc, id: string, input: unknown) {
+  if (!isRecord(input) || input.type !== 'connector' || !boxes.some(key => Object.hasOwn(input, key))) {
+    return createObject(doc, id, input)
+  }
+  const { x, y, w, h, extras } = readConnectorGeometry(input)
+  createObject(doc, id, { ...extras, start: free(x, y), end: free(x + w, y + h) })
+}
+
+export function patchApiObject(doc: Y.Doc, id: string, input: unknown) {
+  const record = objectsOf(doc).get(id)
+  if (!record || record.get('type') !== 'connector' || !isRecord(input) || !boxes.some(key => Object.hasOwn(input, key))) {
+    return patchObject(doc, id, input)
+  }
+  const objects = project(doc)
+  const byId = new Map(objects.map(object => [object.id, object]))
+  const a = point(record.get('start'), byId), b = point(record.get('end'), byId)
+  const { x, y, w, h, extras } = readConnectorGeometry(input, connectorBox(a, b))
+  // Geometry replacement keeps the direction of the existing connector.
+  const rightToLeft = a.x > b.x, bottomToTop = a.y > b.y
+  patchObject(doc, id, { ...extras, start: free(rightToLeft ? x + w : x, bottomToTop ? y + h : y),
+    end: free(rightToLeft ? x : x + w, bottomToTop ? y : y + h) })
 }

@@ -37,20 +37,46 @@ export async function lockBoardAccess(db: PoolClient, id: string, token: string 
   return { userId: user.id, role }
 }
 
-export async function restoreCanvas(client: PoolClient, id: string, doc: Y.Doc) {
+type Cached = { doc: Y.Doc; seq: bigint }
+
+export async function restoreCanvas(client: PoolClient, id: string, doc: Y.Doc, after = 0n) {
   objectsOf(doc)
-  const { rows: [head] } = await client.query<Head>('SELECT snapshot, covered_seq, next_seq FROM board_documents WHERE board_id = $1', [id])
-  if (!head) return
-  if (head.snapshot) Y.applyUpdate(doc, head.snapshot)
+  const { rows: [head] } = await client.query<Head>(`SELECT CASE WHEN covered_seq > $2 THEN snapshot END AS snapshot,
+    covered_seq, next_seq FROM board_documents WHERE board_id = $1`, [id, after.toString()])
+  if (!head) return 0n
+  const latest = BigInt(head.next_seq) - 1n
+  if (after >= latest) return latest
+  const updates: Uint8Array[] = []
+  if (head.snapshot) {
+    updates.push(head.snapshot)
+    after = BigInt(head.covered_seq)
+  }
   const { rows } = await client.query<{ body: Buffer }>(
-    'SELECT body FROM board_updates WHERE board_id = $1 AND seq > $2 ORDER BY seq', [id, head.covered_seq],
+    'SELECT body FROM board_updates WHERE board_id = $1 AND seq > $2 ORDER BY seq', [id, after.toString()],
   )
-  for (const row of rows) Y.applyUpdate(doc, row.body)
+  for (const row of rows) updates.push(row.body)
+  if (updates.length) Y.applyUpdate(doc, updates.length === 1 ? updates[0] : Y.mergeUpdates(updates))
+  return latest
 }
 
 export function createCanvasStore(db: Pool, onFence: (id: string) => void) {
   const queues = new Map<string, Promise<unknown>>()
   const fenced = new Set<string>()
+  // Each cached document is a private staging area. A failed transaction evicts
+  // it and the next request rebuilds from PostgreSQL, never from the live room.
+  const cache = new Map<string, Cached>()
+  function forget(id: string) {
+    cache.get(id)?.doc.destroy()
+    cache.delete(id)
+  }
+  function remember(id: string, staged: Cached) {
+    cache.delete(id)
+    cache.set(id, staged)
+    for (const old of cache.keys()) {
+      if (cache.size <= 16) break
+      if (!queues.has(old)) forget(old)
+    }
+  }
 
   async function ordered<T>(id: string, step: () => Promise<T>) {
     const result = (queues.get(id) ?? Promise.resolve()).catch(() => {}).then(() => {
@@ -68,24 +94,28 @@ export function createCanvasStore(db: Pool, onFence: (id: string) => void) {
     onFence(id)
   }
 
-  async function load(id: string, doc: Y.Doc) {
+  async function load(id: string, doc: Y.Doc, after = 0n) {
     const client = await db.connect()
     try {
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
-      await restoreCanvas(client, id, doc)
+      const seq = await restoreCanvas(client, id, doc, after)
       await client.query('COMMIT')
+      client.release()
+      return seq
     } catch (error) {
       client.release(true)
       throw error
     }
-    client.release()
   }
 
-  async function run<T>(id: string, token: string | undefined, action: 'read' | 'editCanvas',
-    step: (doc: Y.Doc, client: PoolClient, actor: string) => T | Promise<T>, publish?: (bytes: Uint8Array) => void) {
+  async function run<T>(id: string, token: string | undefined, action: 'read' | 'editCanvas' | 'manage',
+    step: (doc: Y.Doc, client: PoolClient, actor: string) => T | Promise<T>,
+    publish?: (bytes: Uint8Array, doc: Y.Doc, previous: bigint, next: bigint) => void) {
     return ordered(id, async () => {
       const client = await db.connect()
-      const doc = new Y.Doc()
+      let staged: Cached | undefined
+      const updates: Uint8Array[] = []
+      const track = (bytes: Uint8Array) => updates.push(bytes)
       let discard = false
       let committing = false
       let committed = false
@@ -93,12 +123,14 @@ export function createCanvasStore(db: Pool, onFence: (id: string) => void) {
         await client.query('BEGIN')
         await client.query('SET LOCAL synchronous_commit = on')
         const { userId } = await lockBoardAccess(client, id, token, action)
-        await restoreCanvas(client, id, doc)
-        const updates: Uint8Array[] = []
-        doc.on('update', bytes => updates.push(bytes))
+        staged = cache.get(id) ?? { doc: new Y.Doc(), seq: 0n }
+        const { doc } = staged
+        staged.seq = await restoreCanvas(client, id, doc, staged.seq)
+        const previous = staged.seq
+        doc.on('update', track)
         const result = await step(doc, client, userId)
         let bytes: Uint8Array | undefined
-        if (action === 'editCanvas') {
+        if (action !== 'read') {
           project(doc)
           if (updates.length) {
             const state = Y.encodeStateAsUpdate(doc)
@@ -112,27 +144,37 @@ export function createCanvasStore(db: Pool, onFence: (id: string) => void) {
             await client.query('INSERT INTO board_updates (board_id, seq, body) VALUES ($1, $2, $3)', [id, head.seq, Buffer.from(bytes)])
             if (BigInt(head.seq) - BigInt(head.covered_seq) >= compactAfter) {
               await client.query('UPDATE board_documents SET snapshot = $2, covered_seq = $3 WHERE board_id = $1', [id, Buffer.from(state), head.seq])
+              await client.query(`INSERT INTO board_versions (board_id, label, snapshot, kind)
+                VALUES ($1, 'Automatic checkpoint', $2, 'automatic')`, [id, Buffer.from(state)])
+              await client.query(`DELETE FROM board_versions WHERE board_id = $1 AND kind = 'automatic' AND id NOT IN
+                (SELECT id FROM board_versions WHERE board_id = $1 AND kind = 'automatic' ORDER BY created_at DESC, id DESC LIMIT 30)`, [id])
               await client.query('DELETE FROM board_updates WHERE board_id = $1 AND seq <= $2', [id, head.seq])
             }
+            staged.seq = BigInt(head.seq)
           }
         }
         committing = Boolean(bytes)
         await client.query('COMMIT')
         committed = true
-        if (bytes) publish?.(bytes)
+        remember(id, staged)
+        if (bytes) publish?.(bytes, doc, previous, staged.seq)
         return result
       } catch (error) {
+        if (staged) {
+          if (cache.has(id)) forget(id)
+          else staged.doc.destroy()
+        }
         if (committing) fence(id)
         if (!committed) {
           try { await client.query('ROLLBACK') } catch { discard = true }
         }
         throw error
       } finally {
-        doc.destroy()
+        staged?.doc.off('update', track)
         client.release(discard)
       }
     })
   }
 
-  return { load, run, fenced: (id: string) => fenced.has(id) }
+  return { load, run, ordered, fenced: (id: string) => fenced.has(id), destroy: () => { for (const id of cache.keys()) forget(id) } }
 }

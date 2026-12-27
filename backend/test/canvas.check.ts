@@ -44,12 +44,12 @@ test('shared REST and WebSocket canvas on real PostgreSQL', async t => {
     const address = await app.listen({ host: '127.0.0.1', port: 0 })
     return { app, address }
   }
-  for (const [mode, enabled] of [['production', true], ['test', false]] as const) {
+  for (const [mode, enabled] of [['production', false], ['test', false]] as const) {
     const { app } = await start(mode, enabled)
     assert.equal((await app.inject({ method: 'POST', url: '/api/eval/session' })).statusCode, 404)
     await app.close()
   }
-  let { app, address } = await start('test', true)
+  let { app, address } = await start('production', true)
   async function evaluate() {
     const response = await app.inject({ method: 'POST', url: '/api/eval/session' })
     assert.equal(response.statusCode, 200)
@@ -59,6 +59,10 @@ test('shared REST and WebSocket canvas on real PostgreSQL', async t => {
   }
   const fixture = await evaluate()
   const other = await evaluate()
+  const browserSession = await app.inject({ method: 'POST', url: '/api/eval/browser-session',
+    headers: { origin, authorization: `Bearer ${fixture.editor_token}` } })
+  assert.equal(browserSession.statusCode, 204)
+  assert.ok(browserSession.cookies.some(cookie => cookie.name === sessionCookie && cookie.secure && cookie.httpOnly))
   const path = `/api/boards/${fixture.board_id}/objects`
   function rest(method: 'GET' | 'POST' | 'PATCH', token?: string, payload?: object, id?: string) {
     return app.inject({
@@ -147,7 +151,34 @@ test('shared REST and WebSocket canvas on real PostgreSQL', async t => {
   await until('revoked socket no longer receives board data', () => writer.status() === WebSocket.CLOSED)
   assert.equal(record(writer).get('y'), 20)
   assert.equal((await rest('PATCH', editor, { y: 123 }, id)).statusCode, 401)
+  const geometryConnector = await rest('POST', owner, { type: 'connector', x: 7, y: 11, w: 40, h: 60, text: 'geometry' })
+  assert.equal(geometryConnector.statusCode, 201)
+  const { id: line } = geometryConnector.json<{ id: string }>()
+  assert.equal((await rest('PATCH', owner, { x: 13, h: 0 }, line)).statusCode, 204)
+  await until('geometry connector moved live', () => (objectsOf(reader.doc).get(line)?.get('start') as { x: number })?.x === 13)
   const expected = (await rest('GET', viewer)).json()
+  assert.deepEqual(expected.objects.find((object: { id: string }) => object.id === line), {
+    id: line, type: 'connector', text: 'geometry', x: 13, y: 11, w: 40, h: 0,
+    start: { kind: 'free', x: 13, y: 11 }, end: { kind: 'free', x: 53, y: 11 },
+  })
+  const checkpoint = await app.inject({
+    method: 'POST', url: `/api/boards/${fixture.board_id}/versions`, payload: { label: 'Before editing' },
+    headers: { origin, cookie: `${sessionCookie}=${owner}` },
+  })
+  assert.equal(checkpoint.statusCode, 201)
+  const versionId = checkpoint.json().version.id
+  const versionsPath = `/api/boards/${fixture.board_id}/versions`
+  const history = (method: 'GET' | 'POST', token: string, suffix = '') => app.inject({
+    method, url: `${versionsPath}${suffix}`, headers: { origin, cookie: `${sessionCookie}=${token}` },
+  })
+  assert.equal((await history('GET', viewer)).json().versions.length, 2)
+  assert.equal((await history('POST', viewer, `/${versionId}/restore`)).statusCode, 403)
+  assert.equal((await history('GET', other.owner_token)).statusCode, 404)
+  assert.equal((await rest('PATCH', owner, { y: 24 }, id)).statusCode, 204)
+  await until('peer receives pre-restore edit', () => record(reader).get('y') === 24)
+  assert.deepEqual((await history('POST', owner, `/${versionId}/restore`)).json(), { restored: true })
+  await until('peer receives restore', () => record(reader).get('y') === 22)
+  assert.equal((await history('GET', viewer)).json().versions[0].kind, 'before_restore')
   reader.provider.destroy()
   writer.provider.destroy()
   await app.close()
@@ -181,4 +212,35 @@ test('shared REST and WebSocket canvas on real PostgreSQL', async t => {
   }
   assert.equal((await rest('PATCH', owner, { y: 23 }, id)).statusCode, 204)
   await until('peer receives a successful write after rollback', () => record(fresh).get('y') === 23)
+
+  const editors = Array.from({ length: 12 }, () => connect(owner))
+  await until('twelve editors are ready concurrently', () => editors.every(({ provider }) => provider.synced && !provider.hasUnsyncedChanges))
+  for (const [i, client] of editors.entries()) {
+    const text = record(client).get('text') as Y.Text
+    text.insert(0, `[${i}]`)
+  }
+  const markers = Array.from({ length: editors.length }, (_, i) => `[${i}]`)
+  await until('twelve concurrent edits reach every editor with no lost inserts', () => {
+    const projected = String(record(fresh).get('text'))
+    return markers.every(marker => projected.includes(marker)) &&
+      editors.every(client => String(record(client).get('text')) === projected && !client.provider.hasUnsyncedChanges)
+  })
+
+  const redis = process.env.MIRRO_REDIS_TEST_URL
+  if (redis) {
+    process.env.MIRRO_REDIS_URL = redis
+    try {
+      const replicaA = await start('test', false)
+      const replicaB = await start('test', false)
+      address = replicaA.address
+      const alice = connect(owner)
+      address = replicaB.address
+      const bob = connect(owner)
+      await until('two Redis replicas have connected writers', () => alice.provider.synced && bob.provider.synced)
+      record(alice).set('x', 841)
+      record(bob).set('y', 842)
+      await until('both replicas receive the durable cross-instance changes', () =>
+        [alice, bob].every(client => record(client).get('x') === 841 && record(client).get('y') === 842))
+    } finally { delete process.env.MIRRO_REDIS_URL }
+  }
 })
