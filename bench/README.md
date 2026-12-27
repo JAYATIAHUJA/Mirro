@@ -4,6 +4,8 @@
 
 From `backend/`, set `MIRRO_PG_BIN` to the directory containing your PostgreSQL binaries and run `node test/shared-benchmark.mjs`. This creates a disposable PostgreSQL cluster, seeds 2,000 mixed objects through the public evaluation REST endpoints, restarts the app between samples, and checks both HTTP projection and the first full Yjs WebSocket sync five times. Every sample must be under two seconds. The result is a protocol measurement, not a browser paint or smooth-panning measurement.
 
+One Windows run with Node 22.18 and PostgreSQL 18 recorded a worst-case HTTP read of 1,188 ms and first WebSocket sync of 1,584 ms across five samples. Seeding is separate from the load gate and took 241 seconds in that run. No browser panning numbers were collected for the shared path.
+
 ## Local canvas
 
 From the repository root, build and serve the production app on the dedicated

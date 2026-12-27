@@ -83,7 +83,7 @@ test('shared REST and WebSocket canvas on real PostgreSQL', async t => {
   assert.equal(created.statusCode, 201)
   const { id } = created.json<{ id: string }>()
 
-  function connect(token: string, site = origin, doc = new Y.Doc()) {
+  function connect(token: string, site = origin, doc = new Y.Doc(), presence = false) {
     let state: number = WebSocket.CONNECTING
     class ClientSocket extends WebSocket {
       constructor(target: string) {
@@ -94,7 +94,7 @@ test('shared REST and WebSocket canvas on real PostgreSQL', async t => {
     }
     const provider = new HocuspocusProvider({
       url: `${address.replace('http:', 'ws:')}/api/sync/${fixture.board_id}`,
-      name: fixture.board_id, document: doc, awareness: null, WebSocketPolyfill: ClientSocket, maxAttempts: 1,
+      name: fixture.board_id, document: doc, ...(presence ? {} : { awareness: null }), WebSocketPolyfill: ClientSocket, maxAttempts: 1,
     })
     const client = { provider, doc, status: () => state }
     clients.push(client)
@@ -107,10 +107,16 @@ test('shared REST and WebSocket canvas on real PostgreSQL', async t => {
     denied.provider.destroy()
   }
 
-  const writer = connect(editor)
-  const reader = connect(commenter)
+  const writer = connect(editor, origin, new Y.Doc(), true)
+  const reader = connect(commenter, origin, new Y.Doc(), true)
   await until('both clients synced', () => writer.provider.synced && reader.provider.synced &&
     !writer.provider.hasUnsyncedChanges && !reader.provider.hasUnsyncedChanges)
+  writer.provider.setAwarenessField('label', 'not the authenticated display name')
+  writer.provider.setAwarenessField('cursor', { x: 34, y: 70 })
+  await until('presence travels with a server-derived user label', () => {
+    const state = reader.provider.awareness?.getStates().get(writer.doc.clientID)
+    return /^eval-/.test(state?.label) && state?.cursor?.x === 34 && state?.cursor?.y === 70
+  })
   const record = (client: typeof writer) => objectsOf(client.doc).get(id)!
   assert.equal(record(reader).get('x'), 10)
   const [moved, styled] = await Promise.all([

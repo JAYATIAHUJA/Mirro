@@ -1,7 +1,11 @@
 import { buildCanvasScene } from './canvasScene'
 import type { CanvasObject } from './model'
 
-const esc = (value: string) => value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '')
+const esc = (value: string) => [...value].filter(char => {
+  const code = char.codePointAt(0)!
+  return code === 9 || code === 10 || code === 13 || (code >= 32 && code <= 0xd7ff)
+    || (code >= 0xe000 && code <= 0xfffd) || code >= 0x10000
+}).join('')
   .replace(/[&<>"']/g, part => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[part]!)
 const color = (value: string, fallback = '#28272e') => /^#[0-9a-f]{6}$/i.test(value) ? value : fallback
 
@@ -59,7 +63,8 @@ export function boardSvg(objects: CanvasObject[], title: string) {
 export async function exportBoard(objects: CanvasObject[], title: string, format: 'svg' | 'png' | 'pdf') {
   const { svg, width, height } = boardSvg(objects, title)
   const data = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' })
-  const name = (title.trim().replace(/[<>:"/\\|?*\u0000-\u001f]/g, '-').slice(0, 80) || 'Mirro board') + `.${format}`
+  const safeName = [...title.trim().replace(/[<>:"/\\|?*]/g, '-')].map(char => char.charCodeAt(0) < 32 ? '-' : char).join('')
+  const name = (safeName.slice(0, 80) || 'Mirro board') + `.${format}`
   const url = URL.createObjectURL(data)
   let download = url
   try {
@@ -90,7 +95,7 @@ export async function exportBoard(objects: CanvasObject[], title: string, format
     link.download = name
     link.click()
   } finally {
-    URL.revokeObjectURL(url)
-    if (format !== 'svg' && download !== url) setTimeout(() => URL.revokeObjectURL(download), 1000)
+    if (download !== url) URL.revokeObjectURL(url)
+    setTimeout(() => URL.revokeObjectURL(download), 1000)
   }
 }

@@ -1,6 +1,6 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { createBrowserRouter, RouterProvider, useLoaderData } from 'react-router-dom'
+import { createBrowserRouter, Navigate, RouterProvider, useLoaderData, useLocation, useParams } from 'react-router-dom'
 import './index.css'
 import './features/workspace/workspace.css'
 import { Loading, MissingBoard, RouteError } from './features/workspace/WorkspaceRouteStates'
@@ -39,9 +39,13 @@ const router = createBrowserRouter([
           return {
             Component() {
               const document = useLoaderData<typeof loadWorkspaceBoard>()
-              return document
-                ? <BoardEditor key={document.id} document={document} />
-                : <MissingBoard />
+              const { boardId } = useParams()
+              const { search, hash } = useLocation()
+              if (document) return <BoardEditor key={document.id} document={document} />
+              if (boardId && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(boardId)) {
+                return <Navigate to={`/shared/${boardId}${search}${hash}`} replace />
+              }
+              return <MissingBoard />
             },
           }
         },

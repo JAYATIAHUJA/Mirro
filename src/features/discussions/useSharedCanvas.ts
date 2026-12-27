@@ -20,6 +20,8 @@ export function useSharedCanvas(id: string, userId: string, writable: boolean, a
   const session = useRef<{ doc: Y.Doc; undo: Y.UndoManager; provider: HocuspocusProvider; ready: boolean }>(null)
   useEffect(() => {
     if (!active) return
+    // This effect replaces the external room; indicators from its predecessor are stale.
+    // eslint-disable-next-line react/set-state-in-effect
     setSynced(false)
     setReady(false)
     setHistory({ undo: false, redo: false })
@@ -38,33 +40,36 @@ export function useSharedCanvas(id: string, userId: string, writable: boolean, a
     function connect() {
       if (disposed || provider) return
       provider = new HocuspocusProvider({
-      url: `${protocol}//${location.host}/api/sync/${id}`, name: id, document: doc,
-      onSynced: ({ state }) => {
-        setSynced(state)
-        if (state && session.current?.doc === doc) {
-          session.current.ready = true
-          setReady(true)
-          read()
-        }
-      },
-      onClose: ({ event }) => {
-        setSynced(false)
-        setCursors([])
-        if (event.code === 4403 && session.current?.doc === doc) {
-          session.current.ready = false
-          setReady(false)
-        }
-      },
-      onUnsyncedChanges: ({ number }) => setPending(number > 0),
-      onAwarenessChange: () => {
-        const next: Cursor[] = []
-        for (const [client, state] of provider?.awareness?.getStates() ?? []) {
-          if (client !== doc.clientID && typeof state.label === 'string') {
-            next.push({ id: client, label: state.label.slice(0, 40), point: validPoint(state.cursor) ? state.cursor : undefined })
+        url: `${protocol}//${location.host}/api/sync/${id}`, name: id, document: doc,
+        onSynced: ({ state }) => {
+          if (disposed) return
+          setSynced(state)
+          if (state && session.current?.doc === doc) {
+            session.current.ready = true
+            setReady(true)
+            read()
           }
-        }
-        setCursors(next)
-      },
+        },
+        onClose: ({ event }) => {
+          if (disposed) return
+          setSynced(false)
+          setCursors([])
+          if (event.code === 4403 && session.current?.doc === doc) {
+            session.current.ready = false
+            setReady(false)
+          }
+        },
+        onUnsyncedChanges: ({ number }) => { if (!disposed) setPending(number > 0) },
+        onAwarenessChange: () => {
+          if (disposed) return
+          const next: Cursor[] = []
+          for (const [client, state] of provider?.awareness?.getStates() ?? []) {
+            if (client !== doc.clientID && typeof state.label === 'string') {
+              next.push({ id: client, label: state.label.slice(0, 40), point: validPoint(state.cursor) ? state.cursor : undefined })
+            }
+          }
+          setCursors(next)
+        },
       })
       session.current = { doc, undo, provider, ready: false }
       provider.setAwarenessField('cursor', null)
