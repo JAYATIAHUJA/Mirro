@@ -6,6 +6,10 @@ From `backend/`, set `MIRRO_PG_BIN` to the directory containing your PostgreSQL 
 
 One Windows run with Node 22.18 and PostgreSQL 18 recorded a worst-case HTTP read of 1,188 ms and first WebSocket sync of 1,584 ms across five samples. Seeding is separate from the load gate and took 241 seconds in that run.
 
+## UI check
+
+With the same setup and a fresh `npm run build`, `node bench/ui-check.mjs` opens an evaluation board as the owner and drives the interface in Chromium: zoom steps and Shift+1, single-key tools, bulk styling and font size, text corner resize, system-clipboard paste of a list, the template gallery, layer order through the objects API, the shortcut sheet and the collapsible side panel. Screenshots go to `test-results/ui-check/`.
+
 ## Shared Chromium check
 
 Install dependencies in the root and `backend/`, set `MIRRO_PG_BIN` as above, then run:

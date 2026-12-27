@@ -36,7 +36,10 @@ try {
     const page = await context.newPage()
     await page.goto(`${origin}/shared/${board.id}`)
     await page.getByText(/Canvas synced/).waitFor({ timeout: 10000 })
-    await page.getByRole('button', { name: 'Fit all', exact: false }).first().click().catch(() => {})
+    const canvas = page.getByRole('region', { name: 'Mirro whiteboard canvas' })
+    await canvas.focus()
+    await page.keyboard.press('Shift+Digit1')
+    await canvas.evaluate(element => element.blur())
     await page.waitForTimeout(400)
     return page
   }

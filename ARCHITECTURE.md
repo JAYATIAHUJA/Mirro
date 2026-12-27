@@ -33,7 +33,7 @@ All services are the same Node package (`backend/`) started with different comma
 | `discussion_*` | Comment threads anchored to object IDs, replies, mentions and the per-user inbox. |
 | `users`, `sessions`, `workspaces`, `boards`, `board_grants`, `board_shares` | Accounts (Argon2id), hashed session tokens, workspace membership, per-board roles and expiring share links. |
 
-A board's canvas is one Yjs `Map` of objects keyed by ID. Each object is a nested `Y.Map` with geometry and style fields and a `Y.Text` body, so concurrent edits to different fields or different characters merge instead of overwriting.
+A board's canvas is one Yjs `Map` of objects keyed by ID. Each object is a nested `Y.Map` with geometry and style fields and a `Y.Text` body, so concurrent edits to different fields or different characters merge instead of overwriting. An optional integer `z` field orders objects for drawing; new objects go on top and layer commands renumber the affected objects, so stacking order syncs like any other field.
 
 ## Write path
 
@@ -85,4 +85,5 @@ The canvas renders through Konva with viewport culling and a cached scene index.
 - Same-field conflicts follow Yjs's deterministic winner rather than wall-clock last-writer-wins. Text merges at character level, which is what users expect from concurrent typing.
 - PostgreSQL is the source of truth and Redis is only a signal bus. Losing Redis delays cross-replica updates by at most the catch-up interval; it never loses data.
 - Every edit is committed before broadcast. That adds a database round trip to each update but means an acknowledged edit survives a crash of any service.
+- The canvas schema has no rotation or embedded images, so the UI offers neither. Pasted images and files are refused with a message instead of being stored outside the CRDT.
 - Reopening a closed board still needs the server to confirm membership; the app does not cache the authenticated shell for fully offline startup.

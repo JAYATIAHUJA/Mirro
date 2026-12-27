@@ -139,7 +139,7 @@ try {
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
     loadMs.push(Math.round(performance.now() - start))
     if (i === 2) {
-      await page.getByRole('button', { name: 'Pan', exact: true }).click()
+      await page.getByRole('button', { name: 'Pan canvas', exact: true }).click()
       const canvas = page.locator('.konvajs-content')
       const grid = page.getByRole('region', { name: 'Mirro whiteboard canvas' })
       const background = () => grid.evaluate(el => getComputedStyle(el).backgroundPosition)
