@@ -12,6 +12,7 @@ import { buildCanvasScene } from '../board/canvasScene'
 import { makeBox } from './sharedDocument'
 import { makeTemplate } from './boardTemplates'
 import { exportBoard } from '../board/boardExport'
+import { cloneClipboard, createClipboard, type BoardClipboard } from '../board/boardOperations'
 import { VoiceSticky } from './VoiceSticky'
 import { api, older, type Board, type Detail, type Inbox, type Member, type Notice, type Thread, type Threads, type User } from './api'
 import { useDiscussionEvents } from './useDiscussionEvents'
@@ -63,6 +64,7 @@ function WorkspaceBoard({ initialBoard, user }: { initialBoard: Board; user: Use
   const canvas = useRef<HTMLDivElement>(null)
   const lastPointer = useRef(0)
   const cancel = useRef(noop)
+  const clipboard = useRef<BoardClipboard | null>(null)
   const focusedThread = useRef<string | null>(null)
   const selectedThread = detail?.thread.id === threadId ? detail : undefined
   const mayUseAi = board.role === 'owner' || board.role === 'editor'
@@ -94,16 +96,41 @@ function WorkspaceBoard({ initialBoard, user }: { initialBoard: Board; user: Use
     if ((event.target as HTMLElement).closest('input, textarea, select, [contenteditable], button, a')) return
     const key = event.key.toLowerCase()
     if (key === 'escape') { cancel.current(); setTool('select'); select([]); return }
+    const modifier = event.ctrlKey || event.metaKey
+    if (modifier && key === 'a') { event.preventDefault(); select(objects.map(object => object.id)); return }
+    if (modifier && key === 'c') { event.preventDefault(); copy(); return }
     if (!canEdit) return
-    if ((event.ctrlKey || event.metaKey) && (key === 'z' || key === 'y')) {
+    if (modifier && (key === 'z' || key === 'y')) {
       event.preventDefault()
       if (key === 'y' || event.shiftKey) collaboration.redo()
       else collaboration.undo()
+    } else if (modifier && key === 'x') {
+      event.preventDefault()
+      if (copy()) { edit({ type: 'objects/deleted', ids: clipboard.current!.objects.map(object => object.id) }); select([]) }
+    } else if (modifier && key === 'v') {
+      event.preventDefault()
+      paste(clipboard.current)
+    } else if (modifier && key === 'd') {
+      event.preventDefault()
+      paste(createClipboard(scene, selection))
     } else if ((key === 'backspace' || key === 'delete') && selection.length) {
       event.preventDefault()
       edit({ type: 'objects/deleted', ids: selection })
       select([])
     }
+  }
+  function copy() {
+    const copied = createClipboard(scene, selection)
+    if (copied) clipboard.current = copied
+    return !!copied
+  }
+  function paste(source: BoardClipboard | null) {
+    if (!source) return
+    const pasted = cloneClipboard(scene, source, 24 * (source.pasteCount + 1))
+    if (!pasted.length) return
+    if (source === clipboard.current) clipboard.current = { ...source, pasteCount: source.pasteCount + 1 }
+    edit({ type: 'objects/added', objects: pasted })
+    select(pasted.map(object => object.id))
   }
   const focusSource = (id: string) => {
     const object = objectIndex.get(id)
@@ -270,6 +297,8 @@ function WorkspaceBoard({ initialBoard, user }: { initialBoard: Board; user: Use
             <button type="button" className={buttons} disabled={!selection.some(id => objectIndex.has(id))} onClick={() => {
               edit({ type: 'objects/deleted', ids: selection }); select([])
             }}>Delete</button>
+            <button type="button" className={buttons} disabled={!selection.some(id => objectIndex.has(id))}
+              title="Ctrl/⌘ D" onClick={() => paste(createClipboard(scene, selection))}>Duplicate</button>
           </> : <>
             <button type="button" className={buttons} aria-pressed={tool === 'select'} onClick={() => setTool('select')}>Select</button>
             <button type="button" className={buttons} aria-pressed={tool === 'hand'} onClick={() => setTool('hand')}>Pan</button>
