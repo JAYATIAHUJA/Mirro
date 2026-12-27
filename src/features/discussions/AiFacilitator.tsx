@@ -197,7 +197,7 @@ export function AiFacilitator({ boardId, selection, stickySelection, ready, onFo
   return <>
     <h2>AI facilitator</h2>
     <p>Summarize the board, group sticky notes, or generate an editable diagram. Proposals are private until you apply them.</p>
-    <p className="discussion-context">Context: {selection.length ? `${selection.length} selected ${selection.length === 1 ? 'object' : 'objects'}` : 'Board excerpt'}. Saved object text is sent to the configured model.</p>
+    <p className="discussion-context">Context: {selection.length ? `${selection.length} selected ${selection.length === 1 ? 'object' : 'objects'}` : 'Board excerpt'}. {data?.engine === 'rules' ? 'Saved object text is processed on this server.' : 'Saved object text is sent to the configured model.'}</p>
     {selection.length > 16 && <p>Select up to 16 objects.</p>}
     {!ready && <p>Wait for the canvas to catch up before submitting.</p>}
     {!data && !pollError && <p role="status">Loading AI jobs…</p>}

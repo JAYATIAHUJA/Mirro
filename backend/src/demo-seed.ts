@@ -32,8 +32,8 @@ const retro: Item[] = [
   note('i2', 620, 60, 'CI takes 25 minutes on main', '#f9d9d4', 'to-improve'),
   note('i3', 440, 200, 'Test suite is slow and flaky', '#f9d9d4', 'to-improve'),
   note('i4', 620, 200, 'Why do design reviews happen so late?', '#f9d9d4', 'to-improve'),
-  note('a1', 860, 60, 'Action: Quarantine flaky tests; Owner: Priya; Deadline: Friday', '#dfe7fb', 'actions'),
-  note('a2', 1040, 60, 'Decision: Review designs before sprint planning', '#dfe7fb', 'actions'),
+  { ...note('a1', 860, 60, 'Action: Quarantine flaky tests; Owner: Priya; Deadline: Friday', '#dfe7fb', 'actions'), h: 160 },
+  { ...note('a2', 1040, 60, 'Decision: Review designs before sprint planning', '#dfe7fb', 'actions'), h: 160 },
 ]
 const design: Item[] = [
   box('client', 0, 100, 'Web client'), box('api', 280, 100, 'Checkout API'), box('db', 560, 100, 'Orders database'),
