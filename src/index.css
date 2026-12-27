@@ -47,10 +47,7 @@ button:not(:disabled) { cursor: pointer; }
   background-image: radial-gradient(circle, rgb(126 116 109 / var(--grid-opacity, 0.55)) 0.65px, transparent 1px);
 }
 
-.canvas-grid:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: -2px;
-}
+.canvas-grid:focus-visible { outline: none; }
 
 .editor-surface {
   border: 1px solid var(--color-line);
@@ -454,8 +451,7 @@ button:not(:disabled) { cursor: pointer; }
   z-index: 5;
   resize: none;
   border: 0;
-  outline: 2px solid var(--color-accent);
-  outline-offset: 1px;
+  outline: none;
   border-radius: 2px;
   padding: 0;
   background: transparent;
@@ -465,7 +461,6 @@ button:not(:disabled) { cursor: pointer; }
   caret-color: var(--color-accent);
 }
 
-.note-editor::placeholder { color: #827a65; opacity: 1; }
 
 @media (max-width: 759px), (max-height: 459px) {
   :root { --editor-gutter: 10px; }

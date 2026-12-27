@@ -41,7 +41,6 @@ import { clickBounds, cornerRadius, dashPattern, dragBounds, isBoxTool, isRectLi
 import { canQuickConnect, SIDE_ANCHORS, SIDES, snapMove, snapTargets, type Side, type SnapGuide, type SnapTargets } from './layoutTools'
 import type { ShapeKind } from './model'
 
-const NOTE_HINT = 'Double-click to add a thought'
 const OBJECT_TEXT_INSET = 14
 const CONNECTOR_BIND_DISTANCE = 24
 const SELECTION_INK = '#5546b8'
@@ -740,7 +739,6 @@ export function BoardCanvas({
               event.currentTarget.blur()
             }
           }}
-          placeholder={editingObject.type === 'sticky' ? NOTE_HINT : ''}
           style={{
             left: viewport.x + (editingObject.x + editorArea(editingObject).x) * viewport.scale,
             top: viewport.y + (editingObject.y + editorArea(editingObject).y) * viewport.scale,
@@ -776,8 +774,8 @@ const CanvasBox = memo(function CanvasBox({
   const objectRef = useCallback((node: KonvaGroup | null) => setRef(object.id, node), [object.id, setRef])
   const draggable = activeTool === 'select' && !editing
   const emphasized = selected || (hovered && activeTool === 'select' && !editing)
-  const visualText = object.text || (object.type === 'sticky' ? NOTE_HINT : '')
-  const textOpacity = object.text || object.type === 'sticky' ? 1 : 0.82
+  // The HTML editor draws the text while editing; drawing it on the canvas too ghosts the glyphs.
+  const visualText = editing ? '' : object.text
   const dash = object.type !== 'text' ? dashPattern(object.strokeStyle, object.strokeWidth) : undefined
   const textArea = objectTextArea(object)
 
@@ -812,15 +810,16 @@ const CanvasBox = memo(function CanvasBox({
     >
       {object.type === 'sticky' && (
         <Rect
-          cornerRadius={4}
+          cornerRadius={3}
           fill={object.fill}
           height={object.h}
-          shadowBlur={7}
-          shadowColor="#302c21"
-          shadowOffset={{ x: 0, y: 2 }}
-          shadowOpacity={0.1}
-          stroke={emphasized ? SELECTION_INK : object.stroke}
-          strokeWidth={emphasized ? 1.35 / viewportScale : object.strokeWidth}
+          shadowBlur={14}
+          shadowColor="#2b2618"
+          shadowForStrokeEnabled={false}
+          shadowOffset={{ x: 0, y: 4 }}
+          shadowOpacity={0.13}
+          stroke={emphasized ? SELECTION_INK : 'rgba(0,0,0,0)'}
+          strokeWidth={emphasized ? 1.5 / viewportScale : 0}
           width={object.w}
         />
       )}
@@ -889,13 +888,12 @@ const CanvasBox = memo(function CanvasBox({
       {object.type !== 'text' && object.type !== 'frame' && visualText && (
         <Text
           align={object.textAlign}
-          fill={object.text ? object.textColor : '#827a65'}
+          fill={object.textColor}
           fontFamily={BOARD_FONT}
           fontSize={object.fontSize}
           height={textArea.h}
           listening={false}
           lineHeight={1.4}
-          opacity={textOpacity}
           text={visualText}
           verticalAlign={object.type === 'sticky' ? 'top' : 'middle'}
           width={textArea.w}
@@ -903,7 +901,7 @@ const CanvasBox = memo(function CanvasBox({
           y={textArea.y}
         />
       )}
-      {object.type === 'text' && (
+      {object.type === 'text' && !editing && (
         <Text
           align={object.textAlign}
           fill={object.textColor}
@@ -1026,11 +1024,19 @@ const CanvasConnector = memo(function CanvasConnector({
           strokeWidth={(selected ? connector.strokeWidth + 1 : hovered ? connector.strokeWidth + 0.5 : connector.strokeWidth) / viewportScale}
         />
       )}
-      {connector.text && (
-        <Text text={connector.text} x={(points[0] + points[2]) / 2 - 100}
-          y={(points[1] + points[3]) / 2 - 17} width={200}
-          align="center" wrap="none" ellipsis fill={connector.stroke} fontSize={14} />
-      )}
+      {connector.text && (() => {
+        const labelWidth = Math.min(200, connector.text.length * 7.4 + 18)
+        const cx = (points[0] + points[2]) / 2
+        const cy = (points[1] + points[3]) / 2
+        return (
+          <>
+            <Rect cornerRadius={6} fill="#fffdf8" height={24} listening={false} shadowBlur={6} shadowColor="#2b2618"
+              shadowOpacity={0.1} stroke="#e4ddd0" strokeWidth={1} width={labelWidth} x={cx - labelWidth / 2} y={cy - 12} />
+            <Text align="center" ellipsis fill="#3b3550" fontFamily={BOARD_FONT} fontSize={13} height={24} listening={false}
+              text={connector.text} verticalAlign="middle" width={labelWidth - 10} wrap="none" x={cx - labelWidth / 2 + 5} y={cy - 12} />
+          </>
+        )
+      })()}
       {showHandles && (
         <>
           <Circle
