@@ -85,7 +85,7 @@ export function BoardToolbar({ activeTool, onChange, shapeKind = 'rectangle', on
               <ShapeGlyph kind="ellipse" />
             </button>
           </div>
-          <p className="editor-shape-hint">Click to place, or drag to any size. Hold Shift for equal sides, Alt to draw from the centre.</p>
+          <p className="editor-shape-hint">Drag on the board to draw at any size. Hold Shift for equal sides, Alt to draw from the centre.</p>
         </div>
       )}
     </EditorPopover>

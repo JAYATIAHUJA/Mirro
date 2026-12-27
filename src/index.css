@@ -318,6 +318,21 @@ button:not(:disabled) { cursor: pointer; }
 .editor-shape-option:hover { background: var(--color-hover); }
 .editor-shape-option[aria-pressed="true"] { color: var(--color-accent); background: var(--color-iris-wash); }
 .editor-shape-option:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+.canvas-draw-hint {
+  position: absolute;
+  z-index: 5;
+  transform: translate(14px, 14px);
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: var(--color-ink);
+  color: var(--color-panel);
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+  animation: canvas-hint 1.8s ease forwards;
+}
+@keyframes canvas-hint { 0%, 75% { opacity: 1; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .canvas-draw-hint { animation: none; } }
 .editor-shape-hint {
   border-top: 1px solid var(--color-line);
   padding-top: 7px;

@@ -153,6 +153,9 @@ export function defaultBoxSize(tool: BoxTool, shape?: ShapeKind): { w: number; h
   }
 }
 
+/** Stickies and text have a natural size, so a click places them; shapes and frames must be drawn. */
+export const placesOnClick = (tool: BoxTool) => tool === 'sticky' || tool === 'text'
+
 /** A click drops the tool's default size centred on the pointer; text starts at the pointer like a caret. */
 export function clickBounds(tool: BoxTool, point: WorldPoint, shape?: ShapeKind): Bounds {
   const { w, h } = defaultBoxSize(tool, shape)

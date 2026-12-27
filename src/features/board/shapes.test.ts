@@ -1,9 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import { isBoardState } from './boardStorage'
 import { createInitialBoard, MIN_OBJECT_SIZE } from './model'
-import { clickBounds, dashPattern, dragBounds, makeBox, SHAPE_KINDS, shapePath, shapeTextArea } from './shapes'
+import { clickBounds, dashPattern, dragBounds, makeBox, placesOnClick, SHAPE_KINDS, shapePath, shapeTextArea } from './shapes'
 
 describe('shape creation bounds', () => {
+  it('places only stickies and text on a click; shapes and frames are drawn', () => {
+    expect(placesOnClick('sticky')).toBe(true)
+    expect(placesOnClick('text')).toBe(true)
+    expect(placesOnClick('rectangle')).toBe(false)
+    expect(placesOnClick('ellipse')).toBe(false)
+    expect(placesOnClick('frame')).toBe(false)
+  })
+
   it('centres a clicked shape on the pointer at its default size', () => {
     expect(clickBounds('rectangle', { x: 100, y: 100 })).toEqual({ x: 10, y: 40, w: 180, h: 120 })
     expect(clickBounds('rectangle', { x: 0, y: 0 }, 'pill')).toEqual({ x: -90, y: -36, w: 180, h: 72 })

@@ -37,7 +37,7 @@ import {
   type ConnectorObject,
 } from './model'
 import type { Tool } from './BoardToolbar'
-import { clickBounds, cornerRadius, dashPattern, dragBounds, isBoxTool, isRectLike, objectTextArea, shapePath } from './shapes'
+import { clickBounds, cornerRadius, dashPattern, dragBounds, isBoxTool, isRectLike, objectTextArea, placesOnClick, shapePath } from './shapes'
 import { canQuickConnect, SIDE_ANCHORS, SIDES, snapMove, snapTargets, type Side, type SnapGuide, type SnapTargets } from './layoutTools'
 import type { ShapeKind } from './model'
 
@@ -147,6 +147,12 @@ export function BoardCanvas({
   const [resizePreview, setResizePreview] = useState<ResizePreview | null>(null)
   const drawGesture = useRef<MarqueeGesture | null>(null)
   const [drawDraft, setDrawDraft] = useState<Bounds | null>(null)
+  const [drawHint, setDrawHint] = useState<{ x: number; y: number; id: number } | null>(null)
+  useEffect(() => {
+    if (!drawHint) return
+    const timer = window.setTimeout(() => setDrawHint(null), 1800)
+    return () => window.clearTimeout(timer)
+  }, [drawHint])
   const snapRef = useRef<{ moving: Bounds; targets: SnapTargets } | null>(null)
   const [guides, setGuides] = useState<SnapGuide[]>([])
   const quickRef = useRef<{ sourceId: string; side: Side; origin: WorldPoint } | null>(null)
@@ -365,9 +371,13 @@ export function BoardCanvas({
     drawGesture.current = null
     setDrawDraft(null)
     if (draw && point && isBoxTool(activeTool)) {
-      const bounds = drawnBounds(draw, point, event) ?? clickBounds(activeTool, draw.start, shapeKind)
-      const id = onCreateObject(activeTool, bounds)
+      const drawn = drawnBounds(draw, point, event)
+      const bounds = drawn ?? (placesOnClick(activeTool) ? clickBounds(activeTool, draw.start, shapeKind) : null)
+      const screen = stage.getPointerPosition()
+      if (!bounds && screen) setDrawHint({ x: screen.x, y: screen.y, id: Date.now() })
+      const id = bounds ? onCreateObject(activeTool, bounds) : ''
       if (id) {
+        setDrawHint(null)
         onSelect([id])
         // Like Miro and FigJam, a new box is ready for typing straight away.
         if (activeTool !== 'frame') pendingTextEdit.current = id
@@ -705,6 +715,11 @@ export function BoardCanvas({
             )}
           </Layer>
         </Stage>
+      )}
+      {drawHint && isBoxTool(activeTool) && (
+        <div className="canvas-draw-hint" key={drawHint.id} role="status" style={{ left: drawHint.x, top: drawHint.y }}>
+          Drag to draw {activeTool === 'frame' ? 'a frame' : 'the shape'}
+        </div>
       )}
 
       {editingObject && isBoxObject(editingObject) && (
