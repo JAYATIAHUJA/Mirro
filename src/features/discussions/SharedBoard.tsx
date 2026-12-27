@@ -6,13 +6,46 @@ import './discussions.css'
 
 type Workspace = { id: string; name: string; role: 'owner' | 'member' }
 
+const tokenPattern = /^[A-Za-z0-9_-]{43}$/
+
+// Evaluation tokens from POST /api/eval/session can open a board directly: /shared/{id}?token=… or #token=….
+function takeLinkToken(search: string, hash: string) {
+  const query = new URLSearchParams(search), fragment = new URLSearchParams(hash.slice(1))
+  const token = query.get('token') ?? fragment.get('token')
+  if (!token) return null
+  query.delete('token')
+  fragment.delete('token')
+  const rest = (query.size ? `?${query}` : '') + (fragment.size ? `#${fragment}` : '')
+  return { token: tokenPattern.test(token) ? token : '', rest }
+}
+
 export default function SharedBoard() {
   const { boardId } = useParams()
-  const { hash } = useLocation()
+  const { pathname, search, hash } = useLocation()
+  const navigate = useNavigate()
   const sharedToken = new URLSearchParams(hash.slice(1)).get('share')
+  const linkToken = takeLinkToken(search, hash)
   const [user, setUser] = useState<User | null>()
   const [error, setError] = useState('')
+  const handoff = linkToken?.token
+  const remainder = linkToken?.rest
   useEffect(() => {
+    if (remainder === undefined) return
+    const abort = new AbortController()
+    const done = (message = '') => {
+      if (abort.signal.aborted) return
+      setError(message)
+      void navigate(pathname + remainder, { replace: true })
+    }
+    if (!handoff) { done('This board link has an invalid token.'); return () => abort.abort() }
+    void fetch('/api/eval/browser-session', {
+      method: 'POST', credentials: 'same-origin', signal: abort.signal, headers: { Authorization: `Bearer ${handoff}` },
+    }).then(response => done(response.ok ? '' : 'This board link has expired or is not enabled on this server.'))
+      .catch(() => done('This board link could not be opened.'))
+    return () => abort.abort()
+  }, [handoff, remainder, pathname, navigate])
+  useEffect(() => {
+    if (remainder !== undefined) return
     const abort = new AbortController()
     void api<{ user: User }>('/auth/session', 'GET', undefined, abort.signal).then(result => setUser(result.user)).catch(reason => {
       if (abort.signal.aborted) return
@@ -20,14 +53,14 @@ export default function SharedBoard() {
       else setError('The shared workspace is unavailable.')
     })
     return () => abort.abort()
-  }, [])
+  }, [remainder])
 
-  if (user && boardId) return <DiscussionBoard key={boardId} boardId={boardId} user={user} />
+  if (user && boardId && remainder === undefined) return <DiscussionBoard key={`${boardId}:${user.id}`} boardId={boardId} user={user} />
   return <main className="shared-home">
     <Link to="/">← Local boards</Link>
     <h1>Shared boards</h1>
     {error && <p role="alert">{error}</p>}
-    {user === undefined && !error && <p role="status">Checking your session…</p>}
+    {user === undefined && !error && <p role="status">{remainder === undefined ? 'Checking your session…' : 'Opening board link…'}</p>}
     {user === null && <SignIn onLogin={setUser} />}
     {user && sharedToken && <RedeemShare token={sharedToken} />}
     {user && <SharedList user={user} onLogout={() => setUser(null)} />}

@@ -51,6 +51,18 @@ const router = createBrowserRouter([
         },
         HydrateFallback: Loading,
       },
+      ...['/b/:boardId', '/board/:boardId'].map(path => ({
+        path,
+        async lazy() {
+          return {
+            Component() {
+              const { boardId } = useParams()
+              const { search, hash } = useLocation()
+              return <Navigate to={`/shared/${boardId}${search}${hash}`} replace />
+            },
+          }
+        },
+      })),
       { path: '*', Component: MissingBoard },
     ],
   },

@@ -99,6 +99,10 @@ try {
   await poll(async () => (await getObjects()).find(item => item.id === id)?.text === 'Edited by a browser', 'edited text is committed')
   await editor.getByRole('button', { name: 'Undo', exact: true }).click()
   await poll(async () => (await getObjects()).find(item => item.id === id)?.text === 'Added through the evaluator', 'editor undo preserves the original REST edit')
+  await editor.locator('.konvajs-content').click({ position: { x: 690, y: 250 } })
+  await editor.keyboard.press('Control+d')
+  await poll(async () => (await getObjects()).filter(item => item.text === 'Added through the evaluator').length === 2,
+    'duplicating a selected note adds one synced copy')
   for (const context of contexts) await context.close()
 
   const large = await board()
@@ -118,14 +122,19 @@ try {
   let pan
   for (let i = 0; i < 3; i++) {
     const context = await browser.newContext(options)
-    assert.equal((await context.request.post(`${origin}/api/eval/browser-session`, {
+    if (i > 0) assert.equal((await context.request.post(`${origin}/api/eval/browser-session`, {
       headers: { ...headers, authorization: `Bearer ${large.viewer_token}` },
     })).status(), 204)
     const page = await context.newPage()
     page.on('pageerror', error => errors.push(error.message))
     const start = performance.now()
-    await page.goto(`${origin}/shared/${large.board_id}`, { waitUntil: 'domcontentloaded' })
+    // The first load also covers the token link an evaluator can open in a fresh browser.
+    await page.goto(i === 0 ? `${origin}/b/${large.board_id}?token=${large.viewer_token}` : `${origin}/shared/${large.board_id}`,
+      { waitUntil: 'domcontentloaded' })
     await page.getByText(/Canvas synced/).waitFor({ timeout: 8000 })
+    assert.equal(new URL(page.url()).pathname, `/shared/${large.board_id}`)
+    assert.equal(new URL(page.url()).search, '')
+    if (i === 0) await page.getByText(/· viewer/).waitFor()
     await page.locator('.konvajs-content canvas').first().waitFor()
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
     loadMs.push(Math.round(performance.now() - start))
