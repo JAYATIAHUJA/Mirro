@@ -4,7 +4,19 @@
 
 From `backend/`, set `MIRRO_PG_BIN` to the directory containing your PostgreSQL binaries and run `node test/shared-benchmark.mjs`. This creates a disposable PostgreSQL cluster, seeds 2,000 mixed objects through the public evaluation REST endpoints, restarts the app between samples, and checks both HTTP projection and the first full Yjs WebSocket sync five times. Every sample must be under two seconds. The result is a protocol measurement, not a browser paint or smooth-panning measurement.
 
-One Windows run with Node 22.18 and PostgreSQL 18 recorded a worst-case HTTP read of 1,188 ms and first WebSocket sync of 1,584 ms across five samples. Seeding is separate from the load gate and took 241 seconds in that run. No browser panning numbers were collected for the shared path.
+One Windows run with Node 22.18 and PostgreSQL 18 recorded a worst-case HTTP read of 1,188 ms and first WebSocket sync of 1,584 ms across five samples. Seeding is separate from the load gate and took 241 seconds in that run.
+
+## Shared Chromium check
+
+Install dependencies in the root and `backend/`, set `MIRRO_PG_BIN` as above, then run:
+
+```sh
+npx playwright install chromium
+npm run build
+node bench/shared-browser.mjs
+```
+
+The runner creates six separate signed-in browser contexts and checks that all six edits persist. It then edits and undoes a note originally created by the REST endpoint. On a separate 2,000-object board it measures navigation through the first synced canvas paint in three fresh browser contexts, then drives a drag with real browser pointer events. [GitHub CI](https://github.com/JAYATIAHUJA/Mirro/actions/runs/52072135082) recorded a worst load of 318 ms and pan sample intervals of 33 ms median and 34 ms worst. Panning intervals include automation overhead; they are not a guarantee about display FPS on other hardware.
 
 ## Local canvas
 
