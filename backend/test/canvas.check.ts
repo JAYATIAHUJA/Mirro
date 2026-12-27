@@ -130,11 +130,17 @@ test('shared REST and WebSocket canvas on real PostgreSQL', async t => {
   ;(record(writer).get('text') as Y.Text).insert(2, 'x')
   await until('WebSocket edits acknowledged and visible to the peer', () =>
     !writer.provider.hasUnsyncedChanges && String(record(reader).get('text')) === 'ABxCDE')
-  record(reader).set('y', 555)
+  // Deliberately unauthorized local edits can remain in that client's Y.Doc.
+  // Use a separate client so subsequent live assertions observe committed state.
+  const readOnlyAttempt = connect(commenter)
+  await until('read-only attempt client receives the board', () => readOnlyAttempt.provider.synced &&
+    !readOnlyAttempt.provider.hasUnsyncedChanges && Boolean(record(readOnlyAttempt)))
+  record(readOnlyAttempt).set('y', 555)
   // A following same-socket sync frame is processed after the attempted write.
-  reader.provider.forceSync()
-  assert.ok(reader.provider.hasUnsyncedChanges)
-  await until('reader received a sync reply', () => reader.provider.unsyncedChanges === 1)
+  readOnlyAttempt.provider.forceSync()
+  assert.ok(readOnlyAttempt.provider.hasUnsyncedChanges)
+  await until('reader received a sync reply', () => readOnlyAttempt.provider.unsyncedChanges === 1)
+  readOnlyAttempt.provider.destroy()
   const result = (await rest('GET', viewer)).json()
   assert.equal(result.objects[0].y, 20)
   assert.equal(record(writer).get('y'), 20)
