@@ -9,12 +9,13 @@ interface ZoomControlsProps {
   hasSelection: boolean
   onFitAll: () => void
   onFitSelection: () => void
+  getCenter?: () => { x: number; y: number }
 }
 
-export function ZoomControls({ viewport, onChange, hasObjects, hasSelection, onFitAll, onFitSelection }: ZoomControlsProps) {
+export function ZoomControls({ viewport, onChange, hasObjects, hasSelection, onFitAll, onFitSelection, getCenter }: ZoomControlsProps) {
   const percentage = Math.round(viewport.scale * 100)
   const zoomBy = (factor: number) => {
-    const center = { x: window.innerWidth / 2, y: window.innerHeight / 2 }
+    const center = getCenter?.() ?? { x: window.innerWidth / 2, y: window.innerHeight / 2 }
     onChange(zoomAtPoint(viewport, center, viewport.scale * factor))
   }
 

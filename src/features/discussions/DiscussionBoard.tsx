@@ -1,10 +1,18 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { BoardCanvas } from '../board/BoardCanvas'
+import { BoardToolbar, type Tool } from '../board/BoardToolbar'
+import { ZoomControls } from '../board/ZoomControls'
+import { BoardVersions } from './BoardVersions'
 import { BoardSharing } from './BoardSharing'
 import { AiFacilitator } from './AiFacilitator'
 import { fitBounds, screenToWorld, type Viewport } from '../board/coordinates'
 import { getObjectBounds } from '../board/geometry'
+import { buildCanvasScene } from '../board/canvasScene'
+import { makeBox } from './sharedDocument'
+import { makeTemplate } from './boardTemplates'
+import { exportBoard } from '../board/boardExport'
+import { VoiceSticky } from './VoiceSticky'
 import { api, older, type Board, type Detail, type Inbox, type Member, type Notice, type Thread, type Threads, type User } from './api'
 import { useDiscussionEvents } from './useDiscussionEvents'
 import { useSharedCanvas } from './useSharedCanvas'
@@ -44,24 +52,59 @@ function WorkspaceBoard({ initialBoard, user }: { initialBoard: Board; user: Use
   const [inbox, setInbox] = useState(blankInbox)
   const [members, setMembers] = useState<Member[]>([])
   const [selection, setSelection] = useState<string[]>([])
-  const [tool, setTool] = useState<'select' | 'hand'>('select')
+  const [tool, setTool] = useState<Tool>('select')
   const [viewport, setViewport] = useState<Viewport>({ x: 80, y: 70, scale: 1 })
-  const [tab, setTab] = useState<'discussion' | 'inbox' | 'sharing' | 'ai'>('discussion')
+  const [tab, setTab] = useState<'discussion' | 'inbox' | 'sharing' | 'ai' | 'history' | 'tools'>('discussion')
   const [revision, invalidate] = useState(0)
   const [inboxRevision, invalidateInbox] = useState(0)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [blocked, setBlocked] = useState(false)
   const canvas = useRef<HTMLDivElement>(null)
+  const lastPointer = useRef(0)
+  const cancel = useRef(noop)
   const focusedThread = useRef<string | null>(null)
   const selectedThread = detail?.thread.id === threadId ? detail : undefined
-  const { objects, synced, pending, addNote, editLabel, moveObjects, resizeObject, editEndpoint } = useSharedCanvas(board.id, !blocked)
+  const mayUseAi = board.role === 'owner' || board.role === 'editor'
+  const collaboration = useSharedCanvas(board.id, user.id, mayUseAi, !blocked)
+  const { objects, synced, pending, ready, edit } = collaboration
+  const canEdit = ready && mayUseAi
   const selectedThreadId = selectedThread?.thread.id
   const scene = useMemo(() => ({ title: board.title, objects }), [board.title, objects])
   const objectIndex = useMemo(() => new Map(objects.map(object => [object.id, object])), [objects])
   const memberLabels = useMemo(() => new Map(members.map(member => [member.id, member.label])), [members])
   const mayWrite = board.role !== 'viewer'
-  const mayUseAi = board.role === 'owner' || board.role === 'editor'
+  const fit = (ids?: string[]) => {
+    if (!canvas.current) return
+    const index = buildCanvasScene(objects)
+    const shapes = ids ? ids.flatMap(id => objectIndex.get(id) ?? []) : objects
+    if (!shapes.length) return
+    const bounds = shapes.map(object => index.lines.get(object.id)?.bounds ?? getObjectBounds(object, objects))
+    const x = Math.min(...bounds.map(item => item.x)), y = Math.min(...bounds.map(item => item.y))
+    const w = Math.max(...bounds.map(item => item.x + item.w)) - x, h = Math.max(...bounds.map(item => item.y + item.h)) - y
+    setViewport(fitBounds({ x, y, w, h }, canvas.current.clientWidth, canvas.current.clientHeight))
+  }
+  const center = () => ({ x: (canvas.current?.clientWidth ?? 0) / 2, y: (canvas.current?.clientHeight ?? 0) / 2 })
+  const select = (ids: string[]) => {
+    setSelection(ids)
+    if (threadId || noticeId) setParams({})
+  }
+
+  function keyDown(event: React.KeyboardEvent<HTMLElement>) {
+    if ((event.target as HTMLElement).closest('input, textarea, select, [contenteditable], button, a')) return
+    const key = event.key.toLowerCase()
+    if (key === 'escape') { cancel.current(); setTool('select'); select([]); return }
+    if (!canEdit) return
+    if ((event.ctrlKey || event.metaKey) && (key === 'z' || key === 'y')) {
+      event.preventDefault()
+      if (key === 'y' || event.shiftKey) collaboration.redo()
+      else collaboration.undo()
+    } else if ((key === 'backspace' || key === 'delete') && selection.length) {
+      event.preventDefault()
+      edit({ type: 'objects/deleted', ids: selection })
+      select([])
+    }
+  }
   const focusSource = (id: string) => {
     const object = objectIndex.get(id)
     if (!object || !canvas.current) return false
@@ -170,11 +213,14 @@ function WorkspaceBoard({ initialBoard, user }: { initialBoard: Board; user: Use
   const label = (id: string) => memberLabels.get(id) ?? (id === user.id ? 'You' : 'Board member')
 
   if (blocked) return <main className="shared-home"><Link to="/shared">← Shared boards</Link><p role="alert">{error}</p></main>
-  return <main className="discussion-workspace">
+  return <main className="discussion-workspace" onKeyDown={keyDown}>
     <header className="discussion-header">
       <Link to="/shared">← Shared boards</Link>
       <h1>{board.title}</h1>
-      <span className="discussion-sync" role="status">{synced ? 'Canvas synced' : 'Connecting canvas…'} · {board.role}</span>
+      <span className="discussion-sync" role="status">{synced ? pending ? 'Syncing edits…' : 'Canvas synced'
+        : ready ? 'Offline · edits queue on this device' : 'Connecting canvas…'} · {board.role}</span>
+      {!!collaboration.cursors.length && <span className="discussion-sync" aria-label="Collaborators online"
+        title={collaboration.cursors.map(cursor => cursor.label).join(', ')}>{collaboration.cursors.length + 1} online</span>}
       <button type="button" className={buttons} onClick={() => setTab(tab === 'inbox' ? 'discussion' : 'inbox')}>
         Inbox{inbox.unread_count > 0 ? ` (${inbox.unread_count})` : ''}
       </button>
@@ -182,25 +228,60 @@ function WorkspaceBoard({ initialBoard, user }: { initialBoard: Board; user: Use
         onClick={() => setTab(tab === 'sharing' ? 'discussion' : 'sharing')}>Share</button>}
       {mayUseAi && <button type="button" className={buttons} aria-pressed={tab === 'ai'}
         onClick={() => setTab(tab === 'ai' ? 'discussion' : 'ai')}>AI facilitator</button>}
+      <button type="button" className={buttons} aria-pressed={tab === 'history'}
+        onClick={() => setTab(tab === 'history' ? 'discussion' : 'history')}>History</button>
+      <button type="button" className={buttons} aria-pressed={tab === 'tools'}
+        onClick={() => setTab(tab === 'tools' ? 'discussion' : 'tools')}>Board tools</button>
     </header>
     <div className="discussion-layout">
-      <div className="discussion-canvas" ref={canvas}>
-        <BoardCanvas board={scene} interactive readOnly={!mayUseAi || !synced} activeTool={tool} selectedIds={selection} viewport={viewport}
-          onSelect={ids => { setSelection(ids); setParams({}); setTab(current => current === 'ai' ? current : 'discussion') }} onViewportChange={setViewport}
-          onCreateObject={() => ''} onCreateConnector={() => ''} onMoveObjects={moveObjects} onResizeObject={resizeObject}
-          onConnectorEndpointChange={editEndpoint} onTextChange={editLabel} onTextEditEnd={noop} onBusyChange={noop} onRegisterCancel={noop} />
+      <div className="discussion-canvas" ref={canvas} tabIndex={0} aria-label="Shared canvas"
+        onPointerMove={event => {
+          const now = performance.now()
+          if (now - lastPointer.current < 85) return
+          lastPointer.current = now
+          const rect = event.currentTarget.getBoundingClientRect()
+          collaboration.point(screenToWorld({ x: event.clientX - rect.left, y: event.clientY - rect.top }, viewport))
+        }} onPointerLeave={() => collaboration.point(null)}>
+        <BoardCanvas board={scene} interactive readOnly={!canEdit}
+          activeTool={canEdit || tool === 'hand' ? tool : 'select'} selectedIds={selection} viewport={viewport}
+          onSelect={select} onViewportChange={setViewport}
+          onCreateObject={(shape, point) => {
+            const object = makeBox(shape, point)
+            if (!object) return ''
+            edit({ type: 'object/added', object })
+            setTool('select')
+            return object.id
+          }} onCreateConnector={(start, end, arrow) => {
+            const id = crypto.randomUUID()
+            edit({ type: 'object/added', object: { id, type: 'connector', text: '', start, end,
+              stroke: '#5953c8', strokeWidth: 2, arrowHead: arrow ? 'end' : 'none' } })
+            setTool('select')
+            return id
+          }} onMoveObjects={(ids, dx, dy) => edit({ type: 'objects/moved', ids, dx, dy })}
+          onResizeObject={(id, bounds) => edit({ type: 'object/geometryChanged', id, ...bounds })}
+          onConnectorEndpointChange={(id, endpointName, endpoint) => edit({ type: 'connector/endpointChanged', id, endpointName, endpoint })}
+          onTextChange={(id, text) => edit({ type: 'object/textChanged', id, text })}
+          onTextEditEnd={collaboration.closeGroup} onBusyChange={noop} onRegisterCancel={fn => { cancel.current = fn }} />
+        {canEdit && <BoardToolbar activeTool={tool} onChange={setTool} />}
         <div className="discussion-tools">
-          <button type="button" className={buttons} aria-pressed={tool === 'select'} onClick={() => setTool('select')}>Select</button>
-          <button type="button" className={buttons} aria-pressed={tool === 'hand'} onClick={() => setTool('hand')}>Pan</button>
-          {(board.role === 'owner' || board.role === 'editor') && <button type="button" className={buttons} disabled={!synced} onClick={() => {
-            const size = canvas.current
-            if (!size) return
-            const at = screenToWorld({ x: size.clientWidth / 2, y: size.clientHeight / 2 }, viewport)
-            setSelection([addNote(at.x - 110, at.y - 80)])
-            setParams({})
-            setTab(current => current === 'ai' ? current : 'discussion')
-          }}>Add note</button>}
+          {canEdit ? <>
+            <button type="button" className={buttons} disabled={!collaboration.history.undo} onClick={collaboration.undo}>Undo</button>
+            <button type="button" className={buttons} disabled={!collaboration.history.redo} onClick={collaboration.redo}>Redo</button>
+            <button type="button" className={buttons} disabled={!selection.some(id => objectIndex.has(id))} onClick={() => {
+              edit({ type: 'objects/deleted', ids: selection }); select([])
+            }}>Delete</button>
+          </> : <>
+            <button type="button" className={buttons} aria-pressed={tool === 'select'} onClick={() => setTool('select')}>Select</button>
+            <button type="button" className={buttons} aria-pressed={tool === 'hand'} onClick={() => setTool('hand')}>Pan</button>
+          </>}
         </div>
+        <ZoomControls viewport={viewport} onChange={setViewport} getCenter={center}
+          hasObjects={objects.length > 0} hasSelection={selection.length > 0} onFitAll={() => fit()} onFitSelection={() => fit(selection)} />
+        {collaboration.cursors.map(cursor => cursor.point && <div className="discussion-cursor" key={cursor.id}
+          style={{ left: cursor.point.x * viewport.scale + viewport.x, top: cursor.point.y * viewport.scale + viewport.y }}>
+          <svg aria-hidden="true" viewBox="0 0 16 20" width="16" height="20"><path d="M1 1v16l4-4 4 6 3-2-4-6h6Z" fill="currentColor" stroke="white" /></svg>
+          <span>{cursor.label}</span>
+        </div>)}
         {synced && [...pinGroups.entries()].flatMap(([id, group]) => {
           const bounds = getObjectBounds(objectIndex.get(id)!, objects)
           const x = (bounds.x + bounds.w) * viewport.scale + viewport.x
@@ -211,7 +292,7 @@ function WorkspaceBoard({ initialBoard, user }: { initialBoard: Board; user: Use
             onClick={() => openThread(item.id)}>{index + 1}</button>)
         })}
       </div>
-      <aside className="discussion-panel" aria-label={tab === 'ai' ? 'AI facilitator' : tab === 'inbox' ? 'Notification inbox' : tab === 'sharing' ? 'Board sharing' : 'Board discussions'}>
+      <aside className="discussion-panel" aria-label={tab === 'ai' ? 'AI facilitator' : tab === 'inbox' ? 'Notification inbox' : tab === 'sharing' ? 'Board sharing' : tab === 'history' ? 'Board history' : tab === 'tools' ? 'Board tools' : 'Board discussions'}>
         {error && <p role="alert" className="discussion-error">{error} <button type="button" onClick={() => setError('')}>Dismiss</button></p>}
         {tab === 'ai' && mayUseAi ? <>
           <AiFacilitator boardId={board.id} selection={selection} ready={synced && !pending} onFocus={focusSource}
@@ -220,13 +301,34 @@ function WorkspaceBoard({ initialBoard, user }: { initialBoard: Board; user: Use
             onSubmit={event => {
               event.preventDefault()
               const label = String(new FormData(event.currentTarget).get('label') ?? '').trim()
-              if (synced) editLabel(selectedObject.id, label)
+              if (synced) { edit({ type: 'object/textChanged', id: selectedObject.id, text: label }); collaboration.closeGroup() }
             }}>
             <label>{selectedObject.type === 'frame' ? 'Frame label' : selectedObject.type === 'connector' ? 'Relationship label' : 'Object label'}
               <input name="label" defaultValue={selectedObject.text} maxLength={20000} /></label>
             <button type="submit" disabled={!synced} className={buttons}>Save label</button>
           </form>}
         </>
+          : tab === 'history' ? <BoardVersions boardId={board.id} canSave={mayUseAi} canRestore={board.role === 'owner'} ready={synced && !pending} />
+          : tab === 'tools' ? <>
+            <h2>Export board</h2>
+            <div className="discussion-tags">{(['png', 'svg', 'pdf'] as const).map(format => (
+              <button key={format} className={buttons} type="button" disabled={!ready || busy}
+                onClick={() => run(() => exportBoard(objects, board.title, format))}>{format.toUpperCase()}</button>
+            ))}</div>
+            {mayUseAi && <><h2 className="discussion-tool-heading">Templates</h2>
+              <div className="discussion-tags">{([['retro', 'Retrospective'], ['journey', 'User journey']] as const).map(([kind, title]) => (
+                <button key={kind} className={buttons} type="button" disabled={!canEdit} onClick={() => {
+                  const inserted = makeTemplate(kind, screenToWorld(center(), viewport))
+                  edit({ type: 'objects/added', objects: inserted })
+                  select(inserted.map(object => object.id))
+                }}>{title}</button>
+            ))}</div>
+              <VoiceSticky boardId={board.id} ready={canEdit && synced} onInsert={text => {
+                const object = makeBox('sticky', screenToWorld(center(), viewport), text)!
+                edit({ type: 'object/added', object }); select([object.id])
+              }} />
+            </>}
+          </>
           : tab === 'sharing' && board.role === 'owner' ? <BoardSharing boardId={board.id} /> : tab === 'inbox' ? <>
           <h2>Inbox</h2>
           {!inbox.notifications.length && <p>No notifications yet.</p>}
