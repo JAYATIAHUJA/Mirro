@@ -27,7 +27,7 @@ const briefSections = [
   ['executive_summary', 'Executive summary'], ['themes', 'Discussion themes'], ['decisions', 'Recorded decisions'],
   ['open_questions', 'Open questions and unresolved issues'], ['action_items', 'Action items'],
 ] as const
-type Jobs = { enabled: boolean; jobs: Job[] }
+type Jobs = { enabled: boolean; engine?: 'model' | 'rules' | null; jobs: Job[] }
 type Submission = { request_id: string; selected_ids: string[]; kind: Job['kind']; prompt?: string }
 const active = (job: Job) => job.status === 'queued' || job.status === 'running'
 const failures: Record<string, string> = {
@@ -128,7 +128,7 @@ export function AiFacilitator({ boardId, selection, stickySelection, ready, onFo
       }
       lastRequest.current = undefined
       const job: Job = payload.job
-      setData(old => ({ enabled: true, jobs: [job, ...(old?.jobs ?? []).filter(other => other.id !== job.id)] }))
+      setData(old => ({ ...old, enabled: true, jobs: [job, ...(old?.jobs ?? []).filter(other => other.id !== job.id)] }))
       refresh(value => value + 1)
     } catch (error) {
       if (!controller.signal.aborted) setRequestError(error instanceof TypeError
@@ -202,6 +202,8 @@ export function AiFacilitator({ boardId, selection, stickySelection, ready, onFo
     {!ready && <p>Wait for the canvas to catch up before submitting.</p>}
     {!data && !pollError && <p role="status">Loading AI jobs…</p>}
     {data && !data.enabled && <p>The AI facilitator is not configured on this server.</p>}
+    {data?.engine === 'rules' && <p className="discussion-context" role="note">No language model is configured, so the built-in rules engine answers:
+      keyword clustering, pattern-based diagrams, quoted summaries and checklist critiques. Set MIRRO_AI_MODEL to use Qwen2.5.</p>}
     {pollError && <p role="alert">{pollError} <button type="button" onClick={() => refresh(value => value + 1)}>Refresh jobs</button></p>}
     {requestError && <p role="alert">{requestError}</p>}
     {data?.enabled && <>

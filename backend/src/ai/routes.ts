@@ -16,7 +16,7 @@ const route = '/boards/:boardId/ai-jobs'
 type Params = { boardId: string }
 type Request = { request_id: string; selected_ids: string[]; kind?: JobKind; prompt?: string }
 
-export const aiRoutes: FastifyPluginAsync<{ db: Pool; origin: string; enabled: boolean }> = async (app, { db, origin, enabled }) => {
+export const aiRoutes: FastifyPluginAsync<{ db: Pool; origin: string; enabled: boolean | 'rules' }> = async (app, { db, origin, enabled }) => {
   app.addHook('onRequest', checkBrowserRequest(origin))
 
   app.get<{ Params: Params }>(route, { schema: { params } }, async request => {
@@ -29,7 +29,7 @@ export const aiRoutes: FastifyPluginAsync<{ db: Pool; origin: string; enabled: b
       SELECT ${columns} FROM ai_jobs WHERE board_id = $1 AND requester_id = $2
       ORDER BY created_at DESC, id DESC LIMIT 10
     `, [access.id, user.id])
-    return { enabled, jobs: rows }
+    return { enabled: Boolean(enabled), engine: enabled === 'rules' ? 'rules' : enabled ? 'model' : null, jobs: rows }
   })
 
   app.post<{ Params: Params; Body: Request }>(route, {

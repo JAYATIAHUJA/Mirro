@@ -1,9 +1,9 @@
-import { ollamaProvider } from './ai/provider.ts'
+import { configuredProvider } from './ai/provider.ts'
 import { startAiWorker } from './ai/worker.ts'
 import { openDatabase, requireSchema } from './db.ts'
 
-const provider = ollamaProvider()
-if (!provider) throw new Error('MIRRO_AI_MODEL is required for the AI worker')
+const provider = configuredProvider()?.provider
+if (!provider) throw new Error('Set MIRRO_AI_MODEL, or leave MIRRO_AI_RULES on, to run the AI worker')
 const db = openDatabase()
 db.on('error', () => console.error('AI worker database connection failed'))
 try {

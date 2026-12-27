@@ -1,7 +1,7 @@
 import { isIP } from 'node:net'
 import { createApp } from './app.ts'
 import { openDatabase, requireSchema } from './db.ts'
-import { ollamaProvider } from './ai/provider.ts'
+import { configuredProvider } from './ai/provider.ts'
 import { startAiWorker } from './ai/worker.ts'
 
 function readConfiguration() {
@@ -20,9 +20,10 @@ function readConfiguration() {
 }
 
 const { origin, port, host, trustProxy } = readConfiguration()
-const provider = ollamaProvider()
+const ai = configuredProvider()
+const provider = ai?.provider
 const db = openDatabase()
-const app = createApp(db, origin, { logger: true, trustProxy }, Boolean(provider))
+const app = createApp(db, origin, { logger: true, trustProxy }, ai ? ai.engine === 'rules' ? 'rules' : true : false)
 db.on('error', () => app.log.error('Idle database connection failed'))
 
 try {

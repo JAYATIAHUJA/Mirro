@@ -9,7 +9,7 @@ import { sharingRoutes } from './boards/sharing.ts'
 import { aiRoutes } from './ai/routes.ts'
 import { voiceRoutes } from './ai/voice.ts'
 
-export function createApp(db: Pool, origin: string, options: Pick<FastifyServerOptions, 'logger' | 'trustProxy'> = {}, aiEnabled = false) {
+export function createApp(db: Pool, origin: string, options: Pick<FastifyServerOptions, 'logger' | 'trustProxy'> = {}, aiEnabled: boolean | 'rules' = false) {
   const app = Fastify({
     ...options,
     bodyLimit: 4096,
