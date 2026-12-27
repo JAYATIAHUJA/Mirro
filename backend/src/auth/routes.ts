@@ -6,7 +6,7 @@ import type { Pool } from 'pg'
 import { browserUser, checkBrowserRequest } from './browser.ts'
 import { cookieOptions, issueSession, revokeSession, sessionCookie, sessionLifetime, type User } from './sessions.ts'
 
-const passwordOptions = {
+export const passwordOptions = {
   algorithm: Algorithm.Argon2id,
   memoryCost: 19_456,
   timeCost: 2,

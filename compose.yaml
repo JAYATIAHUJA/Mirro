@@ -46,6 +46,16 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+  seed:
+    <<: *backend
+    profiles: ["demo"]
+    command: ["npm", "run", "seed"]
+    environment:
+      <<: *settings
+      MIRRO_DEMO_PASSWORD: ${MIRRO_DEMO_PASSWORD:?Set MIRRO_DEMO_PASSWORD in .env for the demo profile}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
   api:
     <<: *backend
     environment:
