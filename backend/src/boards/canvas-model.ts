@@ -32,11 +32,13 @@ function validate(value: unknown): asserts value is Record<string, unknown> & { 
     || typeof value.text !== 'string' || value.text.length > 20_000) throw new CanvasError(400)
   const connector = value.type === 'connector'
   const geometry = connector ? ['start', 'end'] : boxes
-  const keys = new Set(['type', 'text', ...geometry, ...styles, ...(value.type === 'frame' ? [] : ['frameId'])])
+  const keys = new Set(['type', 'text', 'z', ...geometry, ...styles, ...(value.type === 'frame' ? [] : ['frameId'])])
   if (Object.keys(value).some(key => !keys.has(key))) throw new CanvasError(400)
   if (connector ? !endpoint(value.start) || !endpoint(value.end)
     : !boxes.every(key => bounded(value[key])) || Number(value.w) <= 0 || Number(value.h) <= 0) throw new CanvasError(400)
   if (value.frameId !== undefined && !validId(value.frameId)) throw new CanvasError(400)
+  // Optional stacking order; objects without it sit below ordered ones and tie-break by id.
+  if (value.z !== undefined && !bounded(value.z)) throw new CanvasError(400)
   for (const key of styles) {
     if (!Object.hasOwn(value, key)) continue
     const item = value[key]

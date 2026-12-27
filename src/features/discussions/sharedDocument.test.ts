@@ -66,3 +66,17 @@ test('templates are one undoable batch and SVG safely exports text, frames and b
     expect(svg).not.toContain('<script>')
   } finally { undo.destroy(); doc.destroy() }
 })
+
+test('stacking order survives sync: new objects land on top and layer changes persist for peers', () => {
+  const doc = new Y.Doc(), peer = new Y.Doc()
+  try {
+    const a = { ...makeBox('sticky', { x: 0, y: 0 }, 'a')!, id: 'ffff' }
+    const b = { ...makeBox('sticky', { x: 10, y: 10 }, 'b')!, id: '0000' }
+    editSharedObjects(doc, { type: 'object/added', object: a })
+    editSharedObjects(doc, { type: 'object/added', object: b })
+    expect(readSharedObjects(doc).map(item => item.text)).toEqual(['a', 'b'])
+    editSharedObjects(doc, { type: 'objects/layerChanged', ids: ['ffff'], direction: 'forward' })
+    Y.applyUpdate(peer, Y.encodeStateAsUpdate(doc))
+    expect(readSharedObjects(peer).map(item => item.text)).toEqual(['b', 'a'])
+  } finally { doc.destroy(); peer.destroy() }
+})

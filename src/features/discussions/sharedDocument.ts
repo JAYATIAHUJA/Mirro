@@ -12,7 +12,8 @@ export const sharedObjects = (doc: Y.Doc) => doc.getMap<Y.Map<unknown>>('objects
 export const editorOrigin = Symbol('mirro editor')
 
 export function readSharedObjects(doc: Y.Doc): CanvasObject[] {
-  return [...sharedObjects(doc)].sort(([a], [b]) => a.localeCompare(b)).map(([id, record]) => {
+  const z = (record: Y.Map<unknown>) => { const value = record.get('z'); return typeof value === 'number' ? value : 0 }
+  return [...sharedObjects(doc)].sort(([a, first], [b, second]) => z(first) - z(second) || a.localeCompare(b)).map(([id, record]) => {
     const value = record.toJSON()
     return { ...defaults, ...value, id, type: value.type === 'rect' ? 'rectangle' : value.type } as unknown as CanvasObject
   })
@@ -54,6 +55,12 @@ export function editSharedObjects(doc: Y.Doc, action: BoardAction) {
   }
   next = boardReducer(next, action)
   const byId = new Map(previous.map(item => [item.id, item]))
+  if (action.type === 'objects/layerChanged') {
+    next = { ...next, objects: next.objects.map((item, index) => item.z === index + 1 ? item : { ...item, z: index + 1 }) }
+  } else if (action.type === 'object/added' || action.type === 'objects/added') {
+    let top = previous.reduce((max, item) => Math.max(max, item.z ?? 0), 0)
+    next = { ...next, objects: next.objects.map(item => byId.has(item.id) ? item : { ...item, z: ++top }) }
+  }
   const retained = new Set(next.objects.map(item => item.id))
   doc.transact(() => {
     for (const id of map.keys()) if (!retained.has(id)) map.delete(id)
