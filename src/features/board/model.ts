@@ -13,13 +13,32 @@ export const COLOR_SWATCHES = [
   { name: 'Sage', value: '#d8e6d6' },
   { name: 'Sky', value: '#d2e5ef' },
   { name: 'Paper', value: '#fffefa' },
+  { name: 'Apricot', value: '#fbd3a6' },
+  { name: 'Coral', value: '#f4a9a0' },
+  { name: 'Mint', value: '#b9e4cf' },
+  { name: 'Ocean', value: '#aacdf0' },
+  { name: 'Violet', value: '#cbbcf6' },
+  { name: 'Stone', value: '#e4e1dc' },
 ] as const
 
-export const TEXT_COLORS = ['#28272e', '#696774', '#5953c8', '#8c4f45'] as const
+export const TEXT_COLORS = [
+  { name: 'Graphite', value: '#28272e' },
+  { name: 'Slate', value: '#696774' },
+  { name: 'Iris', value: '#5953c8' },
+  { name: 'Clay', value: '#8c4f45' },
+  { name: 'Red', value: '#c2453b' },
+  { name: 'Amber', value: '#b26b00' },
+  { name: 'Green', value: '#2f7d4f' },
+  { name: 'Blue', value: '#2f64c2' },
+  { name: 'Silver', value: '#b9b5c2' },
+  { name: 'White', value: '#ffffff' },
+] as const
 
 export interface CanvasObjectBase {
   id: string
   text: string
+  /** Stacking order on shared boards, where object storage is unordered. */
+  z?: number
 }
 
 export interface BoxObjectBase extends CanvasObjectBase {

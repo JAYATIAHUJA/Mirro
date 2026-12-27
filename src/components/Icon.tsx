@@ -39,6 +39,16 @@ export type IconName =
   | 'search'
   | 'clock'
   | 'edit'
+  | 'text-smaller'
+  | 'text-larger'
+  | 'comment'
+  | 'sparkle'
+  | 'share'
+  | 'bell'
+  | 'panel'
+  | 'template'
+  | 'map'
+  | 'export'
 
 interface IconProps {
   name: IconName
@@ -138,5 +148,25 @@ export function Icon({ name, className = 'h-5 w-5' }: IconProps) {
       return <svg {...shared}><circle cx="12" cy="12" r="8" /><path d="M12 8v4l3 2" /></svg>
     case 'edit':
       return <svg {...shared}><path d="m4 16 12-12 4 4L8 20H4v-4Zm10-10 4 4" /></svg>
+    case 'text-smaller':
+      return <svg {...shared}><path d="m3 19 5-13 5 13M4.8 14.5h6.4M15 12h6" /></svg>
+    case 'text-larger':
+      return <svg {...shared}><path d="m3 19 5-13 5 13M4.8 14.5h6.4M15 12h6M18 9v6" /></svg>
+    case 'comment':
+      return <svg {...shared}><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v9a1.5 1.5 0 0 1-1.5 1.5H10l-4.5 4v-4h0A1.5 1.5 0 0 1 4 14.5v-9Z" /><path d="M8 9h8M8 12h5" /></svg>
+    case 'sparkle':
+      return <svg {...shared}><path d="M11 3.5 12.8 9l5.7 1.8-5.7 1.8L11 18.2l-1.8-5.6-5.7-1.8L9.2 9 11 3.5Z" /><path d="M18.5 3v4M16.5 5h4M18 16v4M16 18h4" /></svg>
+    case 'share':
+      return <svg {...shared}><circle cx="9" cy="8" r="3.2" /><path d="M3.5 19.5a5.5 5.5 0 0 1 11 0M17.5 8v6M14.5 11h6" /></svg>
+    case 'bell':
+      return <svg {...shared}><path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15L6 16Z" /><path d="M10 20.5a2.2 2.2 0 0 0 4 0" /></svg>
+    case 'panel':
+      return <svg {...shared}><rect x="3.5" y="4.5" width="17" height="15" rx="2" /><path d="M14.5 4.5v15" /></svg>
+    case 'template':
+      return <svg {...shared}><rect x="3.5" y="3.5" width="17" height="17" rx="2" /><path d="M3.5 9h17M9.5 9v11.5" /></svg>
+    case 'map':
+      return <svg {...shared}><path d="m3.5 6.5 5.5-2.5 6 2.5 5.5-2.5v13.5L15 20l-6-2.5-5.5 2.5V6.5Z" /><path d="M9 4v13.5M15 6.5V20" /></svg>
+    case 'export':
+      return <svg {...shared}><path d="M12 15V4M7.5 8.5 12 4l4.5 4.5" /><path d="M5 13v5.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V13" /></svg>
   }
 }

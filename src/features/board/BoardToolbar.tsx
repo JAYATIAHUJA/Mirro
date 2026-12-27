@@ -8,6 +8,8 @@ export type Tool =
 interface BoardToolbarProps {
   activeTool: Tool
   onChange: (tool: Tool) => void
+  /** Viewers and commenters only navigate and select. */
+  readOnly?: boolean
 }
 
 const tools = {
@@ -17,15 +19,15 @@ const tools = {
   rectangle: { label: 'Rectangle', key: 'R' },
   ellipse: { label: 'Ellipse', key: 'O' },
   text: { label: 'Text', key: 'T' },
-  connector: { label: 'Connector' },
-  arrow: { label: 'Directional arrow' },
-  frame: { label: 'Frame' },
+  connector: { label: 'Connector', key: 'L' },
+  arrow: { label: 'Directional arrow', key: 'A' },
+  frame: { label: 'Frame', key: 'F' },
 } satisfies Record<Tool, { label: string; key?: string }>
 
 const shapes = ['rectangle', 'ellipse'] as const
 const lines = ['connector', 'arrow'] as const
 
-export function BoardToolbar({ activeTool, onChange }: BoardToolbarProps) {
+export function BoardToolbar({ activeTool, onChange, readOnly = false }: BoardToolbarProps) {
   const [lastShape, setLastShape] = useState<(typeof shapes)[number]>('rectangle')
   const [lastLine, setLastLine] = useState<(typeof lines)[number]>('connector')
   const shapeActive = activeTool === 'rectangle' || activeTool === 'ellipse'
@@ -62,12 +64,14 @@ export function BoardToolbar({ activeTool, onChange }: BoardToolbarProps) {
     <div aria-label="Canvas tools" className="editor-surface editor-tools" role="group">
       {button('select')}
       {button('hand')}
+      {!readOnly && <>
       <Separator />
       {button('sticky')}
       {button('text')}
       {group('Shapes', shapes, shapeActive ? activeTool : lastShape, shapeActive)}
       {group('Lines', lines, lineActive ? activeTool : lastLine, lineActive)}
       {button('frame')}
+      </>}
     </div>
   )
 }

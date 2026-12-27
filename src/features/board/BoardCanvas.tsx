@@ -23,7 +23,7 @@ import {
   type WorldPoint,
 } from './geometry'
 import { buildCanvasScene, getCanvasView, getPreviewConnectorGeometry, isBoxInView, isConnectorInView, type ConnectorGeometry, type DragPreview } from './canvasScene'
-import { screenToWorld, zoomAtPoint, type Viewport } from './coordinates'
+import { readWheel, screenToWorld, zoomAtPoint, type Viewport } from './coordinates'
 import {
   FRAME_HEADER_HEIGHT,
   getMovementIds,
@@ -54,7 +54,7 @@ interface BoardCanvasProps {
   onCreateObject: (tool: Tool, point: WorldPoint) => string
   onCreateConnector: (start: ConnectorEndpoint, end: ConnectorEndpoint, arrow: boolean) => string
   onMoveObjects: (ids: string[], dx: number, dy: number) => void
-  onResizeObject: (id: string, bounds: Bounds) => void
+  onResizeObject: (id: string, bounds: Bounds, fontSize?: number) => void
   onConnectorEndpointChange: (
     id: string,
     endpointName: 'start' | 'end',
@@ -134,6 +134,20 @@ export function BoardCanvas({
   const scene = useMemo(() => buildCanvasScene(board.objects), [board.objects])
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds])
   const editingObject = board.objects.find((object) => object.id === editingObjectId)
+  const editorRef = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    if (!editingObjectId) return
+    // After the opening click settles: a fresh text box's placeholder is selected so typing replaces it;
+    // otherwise the caret continues at the end of the existing text.
+    const frame = requestAnimationFrame(() => {
+      const field = editorRef.current
+      if (!field) return
+      field.focus({ preventScroll: true })
+      if (field.value === 'Text') field.select()
+      else field.setSelectionRange(field.value.length, field.value.length)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [editingObjectId])
   const busy = Boolean(editingObject || marquee || dragPreview || connectorPreview || resizePreview)
   useLayoutEffect(() => onBusyChange(busy), [busy, onBusyChange])
   const selectedObject = selectedIds.length === 1
@@ -251,8 +265,9 @@ export function BoardCanvas({
     const stage = event.target.getStage()
     const pointer = stage?.getPointerPosition()
     if (!pointer) return
-    const factor = event.evt.deltaY > 0 ? 1 / 1.08 : 1.08
-    onViewportChange(zoomAtPoint(viewport, pointer, viewport.scale * factor))
+    const intent = readWheel(event.evt)
+    if (intent.kind === 'zoom') onViewportChange(zoomAtPoint(viewport, pointer, viewport.scale * intent.factor))
+    else onViewportChange({ ...viewport, x: viewport.x + intent.dx, y: viewport.y + intent.dy })
   }
 
   const handleStageDrag = (stage: KonvaStage) => {
@@ -369,9 +384,14 @@ export function BoardCanvas({
     if (!node) return
 
     const bounds = transformedBounds(node, object)
+    const corner = /^(top|bottom)-(left|right)$/.test(transformerRef.current?.getActiveAnchor() ?? '')
     node.scaleX(1)
     node.scaleY(1)
-    onResizeObject(object.id, bounds)
+    // Corner-dragging a text box scales its type, like Excalidraw and tldraw; side handles only rewrap.
+    const fontSize = object.type === 'text' && corner
+      ? Math.round(Math.max(8, Math.min(256, object.fontSize * bounds.h / object.h)))
+      : undefined
+    onResizeObject(object.id, bounds, fontSize === object.fontSize ? undefined : fontSize)
     setResizePreview(null)
   }
 
@@ -448,11 +468,18 @@ export function BoardCanvas({
   return (
     <div
       aria-label="Mirro whiteboard canvas"
-      aria-keyshortcuts="V H Space N R O T"
+      aria-keyshortcuts="V H Space N R O T F L A Enter"
       className={`canvas-grid absolute inset-0 ${interactive ? '' : 'pointer-events-none'} ${activeTool === 'hand' ? 'cursor-grab active:cursor-grabbing' : activeTool === 'sticky' || activeTool === 'rectangle' || activeTool === 'ellipse' || activeTool === 'text' || activeTool === 'frame' || activeTool === 'connector' || activeTool === 'arrow' ? 'cursor-crosshair' : 'cursor-default'}`}
       ref={canvasRef}
       role="region"
       tabIndex={interactive ? 0 : -1}
+      onKeyDown={(event) => {
+        if (event.key !== 'Enter' || event.target !== event.currentTarget || readOnly || editingObjectId) return
+        if (selectedObject && isBoxObject(selectedObject)) {
+          event.preventDefault()
+          setEditingObjectId(selectedObject.id)
+        }
+      }}
       style={{
         '--grid-opacity': Math.min(0.55, 0.04 + 0.51 * viewport.scale),
         backgroundSize: `${26 * viewport.scale}px ${26 * viewport.scale}px`,
@@ -547,8 +574,10 @@ export function BoardCanvas({
                 boundBoxFunc={(oldBox, newBox) =>
                   newBox.width < MIN_OBJECT_SIZE || newBox.height < MIN_OBJECT_SIZE ? oldBox : newBox
                 }
-                enabledAnchors={['top-left', 'top-center', 'top-right', 'middle-left', 'middle-right', 'bottom-left', 'bottom-center', 'bottom-right']}
-                keepRatio={false}
+                enabledAnchors={selectedObject.type === 'text'
+                  ? ['top-left', 'top-right', 'middle-left', 'middle-right', 'bottom-left', 'bottom-right']
+                  : ['top-left', 'top-center', 'top-right', 'middle-left', 'middle-right', 'bottom-left', 'bottom-center', 'bottom-right']}
+                keepRatio={selectedObject.type === 'text'}
                 onTransform={() => {
                   const object = selectedObject
                   const node = object ? groupRefs.current.get(object.id) : undefined
@@ -570,6 +599,7 @@ export function BoardCanvas({
 
       {editingObject && isBoxObject(editingObject) && (
         <textarea
+          ref={editorRef}
           aria-label={editorLabel(editingObject)}
           autoFocus
           className="note-editor"

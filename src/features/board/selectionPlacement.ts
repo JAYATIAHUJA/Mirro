@@ -6,6 +6,7 @@ export function placeSelectionToolbar(
   viewport: Viewport,
   screen: { width: number; height: number },
   toolbar: { width: number; height: number },
+  minY = 54,
 ) {
   const x = viewport.x + bounds.x * viewport.scale
   const y = viewport.y + bounds.y * viewport.scale
@@ -13,7 +14,6 @@ export function placeSelectionToolbar(
   const bottom = y + bounds.h * viewport.scale
   const minX = screen.width >= 760 && screen.height >= 460 ? 72 : 10
   const maxX = Math.max(minX, screen.width - toolbar.width - 10)
-  const minY = 54
   const maxY = Math.max(minY, screen.height - toolbar.height - 108)
   const gap = 10
   const visible = right >= minX && x <= screen.width - 10 && bottom >= minY && y <= screen.height - 60

@@ -1,18 +1,28 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
+import { IconButton, Separator } from '../../components/EditorControls'
+import { Icon, type IconName } from '../../components/Icon'
 import { BoardCanvas } from '../board/BoardCanvas'
 import { BoardToolbar, type Tool } from '../board/BoardToolbar'
 import { ZoomControls } from '../board/ZoomControls'
+import { SelectionToolbar } from '../board/SelectionToolbar'
+import { Minimap } from '../board/Minimap'
 import { BoardVersions } from './BoardVersions'
 import { BoardSharing } from './BoardSharing'
 import { AiFacilitator } from './AiFacilitator'
-import { fitBounds, screenToWorld, type Viewport } from '../board/coordinates'
-import { getObjectBounds } from '../board/geometry'
+import { fitBounds, nextZoomStep, screenToWorld, zoomAtPoint, type Viewport } from '../board/coordinates'
+import { getObjectBounds, type WorldPoint } from '../board/geometry'
 import { buildCanvasScene } from '../board/canvasScene'
 import { makeBox } from './sharedDocument'
-import { makeTemplate } from './boardTemplates'
+import { TemplateGallery } from './TemplateGallery'
+import { TEMPLATES } from './boardTemplates'
 import { exportBoard } from '../board/boardExport'
-import { cloneClipboard, createClipboard, type BoardClipboard } from '../board/boardOperations'
+import { createClipboard, type BoardClipboard } from '../board/boardOperations'
+import {
+  boundsOf, clipboardText, MIRRO_CLIPBOARD_TYPE, objectsFromText, parseClipboard, pasteClipboard, serializeClipboard,
+} from '../board/pasteContent'
+import { fontShortcut, stepFontSize, TOOL_KEYS, viewShortcut, type ViewCommand } from '../board/viewShortcuts'
+import type { BoardAction, CanvasObject, ObjectStylePatch } from '../board/model'
 import { VoiceSticky } from './VoiceSticky'
 import { api, older, type Board, type Detail, type Inbox, type Member, type Notice, type Thread, type Threads, type User } from './api'
 import { useDiscussionEvents } from './useDiscussionEvents'
@@ -26,6 +36,15 @@ const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
 const merge = <T,>(first: T[], second: T[], key: (item: T) => string) =>
   [...first, ...second.filter(item => !first.some(existing => key(existing) === key(item)))]
 const noticeKey = (item: Notice) => `${item.board_id}/${item.message_id}`
+const editable = (target: EventTarget | null) => target instanceof HTMLElement &&
+  (target.isContentEditable || !!target.closest('input, textarea, select, [contenteditable="true"]'))
+const avatarColors = ['#5546b8', '#b4503f', '#2f7d4f', '#2f64c2', '#a3561a', '#8a3f8f']
+const initials = (label: string) => label.split(/[\s@._-]+/).filter(Boolean).slice(0, 2).map(part => part[0]!.toUpperCase()).join('') || '?'
+type Tab = 'discussion' | 'inbox' | 'sharing' | 'ai' | 'history' | 'tools'
+const tabLabels: Record<Tab, string> = {
+  discussion: 'Board discussions', inbox: 'Notification inbox', sharing: 'Board sharing', ai: 'AI facilitator',
+  history: 'Board history', tools: 'Templates and export',
+}
 
 export function DiscussionBoard({ boardId, user }: { boardId: string; user: User }) {
   const [board, setBoard] = useState<Board>()
@@ -42,6 +61,14 @@ export function DiscussionBoard({ boardId, user }: { boardId: string; user: User
   return <WorkspaceBoard initialBoard={board} user={user} />
 }
 
+function PanelTab({ icon, label, active, badge, onClick }: { icon: IconName; label: string; active: boolean; badge?: number; onClick: () => void }) {
+  return <button type="button" className="discussion-tab" aria-pressed={active} onClick={onClick}
+    aria-label={badge ? `${label}, ${badge} unread` : label} title={label}>
+    <Icon name={icon} /><span className="discussion-tab-label">{label}</span>
+    {!!badge && <span aria-hidden="true" className="discussion-badge">{badge > 99 ? '99+' : badge}</span>}
+  </button>
+}
+
 function WorkspaceBoard({ initialBoard, user }: { initialBoard: Board; user: User }) {
   const base = `/boards/${initialBoard.id}`
   const [board, setBoard] = useState(initialBoard)
@@ -55,7 +82,14 @@ function WorkspaceBoard({ initialBoard, user }: { initialBoard: Board; user: Use
   const [selection, setSelection] = useState<string[]>([])
   const [tool, setTool] = useState<Tool>('select')
   const [viewport, setViewport] = useState<Viewport>({ x: 80, y: 70, scale: 1 })
-  const [tab, setTab] = useState<'discussion' | 'inbox' | 'sharing' | 'ai' | 'history' | 'tools'>('discussion')
+  const [tab, setTab] = useState<Tab>('discussion')
+  const [panelOpen, setPanelOpen] = useState(() => typeof window === 'undefined' || window.innerWidth >= 900 || !!threadId)
+  const [helpOpen, setHelpOpen] = useState(false)
+  const [minimapOpen, setMinimapOpen] = useState(true)
+  const [canvasBusy, setCanvasBusy] = useState(false)
+  const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 })
+  const [stickyFill, setStickyFill] = useState<string>()
+  const [toast, setToast] = useState('')
   const [revision, invalidate] = useState(0)
   const [inboxRevision, invalidateInbox] = useState(0)
   const [error, setError] = useState('')
@@ -63,8 +97,12 @@ function WorkspaceBoard({ initialBoard, user }: { initialBoard: Board; user: Use
   const [blocked, setBlocked] = useState(false)
   const canvas = useRef<HTMLDivElement>(null)
   const lastPointer = useRef(0)
+  const pointer = useRef<{ point: WorldPoint; inside: boolean }>({ point: { x: 0, y: 0 }, inside: false })
+  const lastPaste = useRef<{ x: number; y: number; count: number } | null>(null)
+  const spaceTool = useRef<Tool | null>(null)
   const cancel = useRef(noop)
   const clipboard = useRef<BoardClipboard | null>(null)
+  const copiedText = useRef<string | null>(null)
   const focusedThread = useRef<string | null>(null)
   const selectedThread = detail?.thread.id === threadId ? detail : undefined
   const mayUseAi = board.role === 'owner' || board.role === 'editor'
@@ -76,62 +114,194 @@ function WorkspaceBoard({ initialBoard, user }: { initialBoard: Board; user: Use
   const objectIndex = useMemo(() => new Map(objects.map(object => [object.id, object])), [objects])
   const memberLabels = useMemo(() => new Map(members.map(member => [member.id, member.label])), [members])
   const mayWrite = board.role !== 'viewer'
-  const fit = (ids?: string[]) => {
-    if (!canvas.current) return
-    const index = buildCanvasScene(objects)
-    const shapes = ids ? ids.flatMap(id => objectIndex.get(id) ?? []) : objects
-    if (!shapes.length) return
-    const bounds = shapes.map(object => index.lines.get(object.id)?.bounds ?? getObjectBounds(object, objects))
+  const selectedObjects = useMemo(() => selection.flatMap(id => objectIndex.get(id) ?? []), [selection, objectIndex])
+
+  useEffect(() => {
+    const element = canvas.current
+    if (!element) return
+    const observer = new ResizeObserver(() => setCanvasSize({ width: element.clientWidth, height: element.clientHeight }))
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+  useEffect(() => {
+    if (!toast) return
+    const timer = setTimeout(() => setToast(''), 3200)
+    return () => clearTimeout(timer)
+  }, [toast])
+
+  const fitTo = (shapes: CanvasObject[], all: CanvasObject[] = objects) => {
+    if (!canvas.current || !shapes.length) return
+    const index = buildCanvasScene(all)
+    const bounds = shapes.map(object => index.lines.get(object.id)?.bounds ?? getObjectBounds(object, all))
     const x = Math.min(...bounds.map(item => item.x)), y = Math.min(...bounds.map(item => item.y))
     const w = Math.max(...bounds.map(item => item.x + item.w)) - x, h = Math.max(...bounds.map(item => item.y + item.h)) - y
     setViewport(fitBounds({ x, y, w, h }, canvas.current.clientWidth, canvas.current.clientHeight))
   }
+  const fit = (ids?: string[]) => fitTo(ids ? ids.flatMap(id => objectIndex.get(id) ?? []) : objects)
   const center = () => ({ x: (canvas.current?.clientWidth ?? 0) / 2, y: (canvas.current?.clientHeight ?? 0) / 2 })
   const select = (ids: string[]) => {
     setSelection(ids)
     if (threadId || noticeId) setParams({})
   }
+  const openPanel = (next: Tab) => {
+    if (panelOpen && tab === next) setPanelOpen(false)
+    else { setTab(next); setPanelOpen(true) }
+  }
+  const runView = (command: ViewCommand) => {
+    if (command === 'fit-all') fit()
+    else if (command === 'fit-selection') { if (selection.length) fit(selection) }
+    else setViewport(zoomAtPoint(viewport, center(), command === 'zoom-reset' ? 1
+      : nextZoomStep(viewport.scale, command === 'zoom-in' ? 1 : -1)))
+  }
+  // Inserted content is selected and, when it lands off-screen, brought into view.
+  const insert = (inserted: CanvasObject[], focus = false) => {
+    if (!inserted.length) return
+    edit({ type: 'objects/added', objects: inserted })
+    select(inserted.map(object => object.id))
+    const bounds = focus ? boundsOf(inserted, inserted) : null
+    if (bounds && canvas.current) {
+      const view = screenToWorld({ x: 0, y: 0 }, viewport)
+      const visible = bounds.x >= view.x && bounds.y >= view.y
+        && bounds.x + bounds.w <= view.x + canvas.current.clientWidth / viewport.scale
+        && bounds.y + bounds.h <= view.y + canvas.current.clientHeight / viewport.scale
+      if (!visible) setViewport(fitBounds(bounds, canvas.current.clientWidth, canvas.current.clientHeight))
+    }
+  }
+  // New sticky notes reuse the last sticky colour the user picked, as in FigJam.
+  const sticky = (point: WorldPoint, text?: string) => {
+    const object = makeBox('sticky', point, text)
+    return object && stickyFill && object.type === 'sticky' ? { ...object, fill: stickyFill } : object
+  }
+  const applyStyle = (style: ObjectStylePatch, continuous = false) => {
+    if (!selectedObjects.length) return
+    edit(selectedObjects.map(object => ({ type: 'object/styleChanged' as const, id: object.id, style })), continuous)
+    if (style.fill && selectedObjects.some(object => object.type === 'sticky')) setStickyFill(style.fill)
+  }
+  const deleteSelection = () => {
+    if (!selectedObjects.length) return
+    edit({ type: 'objects/deleted', ids: selection })
+    select([])
+  }
+  const duplicate = () => {
+    const source = createClipboard(scene, selection)
+    if (source) insert(pasteClipboard(scene, source))
+  }
 
   function keyDown(event: React.KeyboardEvent<HTMLElement>) {
-    if ((event.target as HTMLElement).closest('input, textarea, select, [contenteditable], button, a')) return
+    if (editable(event.target)) return
+    const onControl = !!(event.target as HTMLElement).closest('button, a, [role="dialog"]')
     const key = event.key.toLowerCase()
-    if (key === 'escape') { cancel.current(); setTool('select'); select([]); return }
     const modifier = event.ctrlKey || event.metaKey
+    if (key === 'escape') { cancel.current(); setTool('select'); setHelpOpen(false); select([]); return }
+    const view = viewShortcut(event)
+    if (view) { event.preventDefault(); runView(view); return }
+    if (event.key === '?' || (event.code === 'Slash' && event.shiftKey)) { event.preventDefault(); setHelpOpen(open => !open); return }
     if (modifier && key === 'a') { event.preventDefault(); select(objects.map(object => object.id)); return }
-    if (modifier && key === 'c') { event.preventDefault(); copy(); return }
+    if (!modifier && !event.altKey && !onControl) {
+      if (event.key === ' ') {
+        event.preventDefault()
+        if (spaceTool.current === null && !event.repeat) { spaceTool.current = tool; setTool('hand') }
+        return
+      }
+      if (key === 'm') { setMinimapOpen(open => !open); return }
+      const next = TOOL_KEYS[key]
+      if (next && (canEdit || next === 'select' || next === 'hand')) { setTool(next); return }
+    }
     if (!canEdit) return
-    if (modifier && (key === 'z' || key === 'y')) {
+    const font = fontShortcut(event)
+    if (font) {
+      event.preventDefault()
+      const current = selectedObjects.find(object => object.type !== 'connector')
+      if (current) applyStyle({ fontSize: stepFontSize(current.fontSize, font) })
+      return
+    }
+    const arrows: Record<string, [number, number]> = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] }
+    const arrow = arrows[key]
+    if (arrow && !modifier && selectedObjects.length && !onControl) {
+      event.preventDefault()
+      const step = event.shiftKey ? 10 : 1
+      edit({ type: 'objects/moved', ids: selection, dx: arrow[0] * step, dy: arrow[1] * step })
+    } else if (modifier && (key === 'z' || key === 'y')) {
       event.preventDefault()
       if (key === 'y' || event.shiftKey) collaboration.redo()
       else collaboration.undo()
-    } else if (modifier && key === 'x') {
-      event.preventDefault()
-      if (copy()) { edit({ type: 'objects/deleted', ids: clipboard.current!.objects.map(object => object.id) }); select([]) }
-    } else if (modifier && key === 'v') {
-      event.preventDefault()
-      paste(clipboard.current)
     } else if (modifier && key === 'd') {
       event.preventDefault()
-      paste(createClipboard(scene, selection))
-    } else if ((key === 'backspace' || key === 'delete') && selection.length) {
+      duplicate()
+    } else if (modifier && (event.key === ']' || event.key === '[')) {
       event.preventDefault()
-      edit({ type: 'objects/deleted', ids: selection })
-      select([])
+      if (selection.length) edit({ type: 'objects/layerChanged', ids: selection, direction: event.key === ']' ? 'forward' : 'backward' })
+    } else if ((key === 'backspace' || key === 'delete') && selection.length && !onControl) {
+      event.preventDefault()
+      deleteSelection()
     }
   }
-  function copy() {
-    const copied = createClipboard(scene, selection)
-    if (copied) clipboard.current = copied
-    return !!copied
+  function keyUp(event: React.KeyboardEvent<HTMLElement>) {
+    if (event.key !== ' ' || spaceTool.current === null) return
+    setTool(spaceTool.current)
+    spaceTool.current = null
   }
-  function paste(source: BoardClipboard | null) {
-    if (!source) return
-    const pasted = cloneClipboard(scene, source, 24 * (source.pasteCount + 1))
-    if (!pasted.length) return
-    if (source === clipboard.current) clipboard.current = { ...source, pasteCount: source.pasteCount + 1 }
-    edit({ type: 'objects/added', objects: pasted })
-    select(pasted.map(object => object.id))
-  }
+
+  // Native copy/cut/paste events give access to the system clipboard without a permission prompt.
+  const clipboardActions = useRef({ copy: (_event: ClipboardEvent, _cut: boolean) => {}, paste: (_event: ClipboardEvent) => {} })
+  useEffect(() => {
+    clipboardActions.current = {
+      copy(event, cut) {
+        if (editable(event.target) || window.getSelection()?.toString()) return
+        const copied = createClipboard(scene, selection)
+        if (!copied) return
+        event.preventDefault()
+        clipboard.current = copied
+        copiedText.current = clipboardText(copied.objects)
+        event.clipboardData?.setData('text/plain', copiedText.current)
+        event.clipboardData?.setData(MIRRO_CLIPBOARD_TYPE, serializeClipboard(copied))
+        if (cut && canEdit) {
+          edit({ type: 'objects/deleted', ids: copied.objects.map(object => object.id) })
+          select([])
+        }
+      },
+      paste(event) {
+        if (editable(event.target) || !canEdit) return
+        event.preventDefault()
+        const data = event.clipboardData
+        const text = data?.getData('text/plain') ?? ''
+        const copied = parseClipboard(data?.getData(MIRRO_CLIPBOARD_TYPE))
+        const internal = clipboard.current && (!text || text === copiedText.current) ? clipboard.current : null
+        const source = copied ?? internal
+        let at = pointer.current.inside ? pointer.current.point : screenToWorld(center(), viewport)
+        // Repeated pastes at the same spot cascade instead of stacking exactly on top of each other.
+        const repeat = lastPaste.current && Math.hypot(lastPaste.current.x - at.x, lastPaste.current.y - at.y) < 1
+        const count = repeat ? lastPaste.current!.count + 1 : 0
+        lastPaste.current = { x: at.x, y: at.y, count }
+        at = { x: at.x + count * 24, y: at.y + count * 24 }
+        if (source) {
+          insert(pasteClipboard(scene, source, at), true)
+          return
+        }
+        if (text.trim()) {
+          const created = objectsFromText(text, at, (kind, point, value) => makeBox(kind, point, value), stickyFill)
+          insert(created, true)
+          if (created.length > 1) setToast(`Pasted ${created.length} sticky notes, one per line`)
+          return
+        }
+        if (data?.files.length) setToast('Images and files can’t be pasted yet. Paste text or board objects.')
+      },
+    }
+  })
+  useEffect(() => {
+    const copy = (event: ClipboardEvent) => clipboardActions.current.copy(event, false)
+    const cut = (event: ClipboardEvent) => clipboardActions.current.copy(event, true)
+    const paste = (event: ClipboardEvent) => clipboardActions.current.paste(event)
+    document.addEventListener('copy', copy)
+    document.addEventListener('cut', cut)
+    document.addEventListener('paste', paste)
+    return () => {
+      document.removeEventListener('copy', copy)
+      document.removeEventListener('cut', cut)
+      document.removeEventListener('paste', paste)
+    }
+  }, [])
+
   const focusSource = (id: string) => {
     const object = objectIndex.get(id)
     if (!object || !canvas.current) return false
@@ -142,6 +312,7 @@ function WorkspaceBoard({ initialBoard, user }: { initialBoard: Board; user: Use
   const openThread = (id: string, notice?: string) => {
     focusedThread.current = null
     setTab('discussion')
+    setPanelOpen(true)
     setParams({ thread: id, ...(notice ? { notice } : {}) })
   }
   const refresh = () => invalidate(value => value + 1)
@@ -238,42 +409,64 @@ function WorkspaceBoard({ initialBoard, user }: { initialBoard: Board; user: Use
   const canResolve = board.role === 'owner' || board.role === 'editor' ||
     (board.role === 'commenter' && selectedThread?.thread.author_id === user.id)
   const label = (id: string) => memberLabels.get(id) ?? (id === user.id ? 'You' : 'Board member')
+  const selectionBounds = canEdit && tool === 'select' && !canvasBusy && selectedObjects.length
+    ? boundsOf(selectedObjects, objects) : null
+  const people = [{ id: 'self', label: user.email, self: true }, ...collaboration.cursors.map(cursor => ({ id: String(cursor.id), label: cursor.label, self: false }))]
+  const status = synced ? pending ? 'Syncing edits…' : 'Canvas synced' : ready ? 'Offline · edits queue on this device' : 'Connecting canvas…'
 
   if (blocked) return <main className="shared-home"><Link to="/shared">← Shared boards</Link><p role="alert">{error}</p></main>
-  return <main className="discussion-workspace" onKeyDown={keyDown}>
+  return <main className="discussion-workspace" onKeyDown={keyDown} onKeyUp={keyUp}>
     <header className="discussion-header">
-      <Link to="/shared">← Shared boards</Link>
-      <h1>{board.title}</h1>
-      <span className="discussion-sync" role="status">{synced ? pending ? 'Syncing edits…' : 'Canvas synced'
-        : ready ? 'Offline · edits queue on this device' : 'Connecting canvas…'} · {board.role}</span>
-      {!!collaboration.cursors.length && <span className="discussion-sync" aria-label="Collaborators online"
-        title={collaboration.cursors.map(cursor => cursor.label).join(', ')}>{collaboration.cursors.length + 1} online</span>}
-      <button type="button" className={buttons} onClick={() => setTab(tab === 'inbox' ? 'discussion' : 'inbox')}>
-        Inbox{inbox.unread_count > 0 ? ` (${inbox.unread_count})` : ''}
-      </button>
-      {board.role === 'owner' && <button type="button" className={buttons}
-        onClick={() => setTab(tab === 'sharing' ? 'discussion' : 'sharing')}>Share</button>}
-      {mayUseAi && <button type="button" className={buttons} aria-pressed={tab === 'ai'}
-        onClick={() => setTab(tab === 'ai' ? 'discussion' : 'ai')}>AI facilitator</button>}
-      <button type="button" className={buttons} aria-pressed={tab === 'history'}
-        onClick={() => setTab(tab === 'history' ? 'discussion' : 'history')}>History</button>
-      <button type="button" className={buttons} aria-pressed={tab === 'tools'}
-        onClick={() => setTab(tab === 'tools' ? 'discussion' : 'tools')}>Board tools</button>
+      <div className="discussion-identity">
+        <Link aria-label="Back to shared boards" className="editor-control" title="Shared boards" to="/shared"><Icon name="back" /></Link>
+        <img alt="" aria-hidden="true" className="discussion-mark" height={24} src="/favicon.svg" width={24} />
+        <h1 title={board.title}>{board.title}</h1>
+        <span className="discussion-sync" data-state={synced ? pending ? 'pending' : 'synced' : 'offline'} role="status">
+          <span aria-hidden="true" className="discussion-sync-dot" />{status} · {board.role}
+        </span>
+      </div>
+      <div className="discussion-presence" aria-label="Collaborators online" role="group">
+        {people.slice(0, 5).map((person, index) => <span className="discussion-avatar" key={person.id} title={person.self ? `${person.label} (you)` : person.label}
+          style={{ background: avatarColors[index % avatarColors.length] }}>{initials(person.label)}</span>)}
+        {people.length > 5 && <span className="discussion-avatar discussion-avatar-more">+{people.length - 5}</span>}
+        {people.length > 1 && <span className="discussion-online">{people.length} online</span>}
+      </div>
+      <div className="discussion-actions">
+        {canEdit && <>
+          <IconButton disabled={!collaboration.history.undo} icon="undo" label="Undo" onClick={collaboration.undo} shortcut="Ctrl/⌘ Z" tipSide="below" />
+          <IconButton disabled={!collaboration.history.redo} icon="redo" label="Redo" onClick={collaboration.redo} shortcut="Ctrl/⌘ Shift Z" tipSide="below" />
+          <Separator />
+        </>}
+        <IconButton aria-expanded={helpOpen} className="discussion-help-button" icon="help" label="Keyboard shortcuts" onClick={() => setHelpOpen(open => !open)} shortcut="?" tipSide="below" />
+        <Separator />
+        <nav aria-label="Board panels" className="discussion-tabs">
+          <PanelTab active={panelOpen && tab === 'discussion'} icon="comment" label="Comments" onClick={() => openPanel('discussion')} />
+          {mayUseAi && <PanelTab active={panelOpen && tab === 'ai'} icon="sparkle" label="AI facilitator" onClick={() => openPanel('ai')} />}
+          <PanelTab active={panelOpen && tab === 'tools'} icon="template" label="Templates" onClick={() => openPanel('tools')} />
+          <PanelTab active={panelOpen && tab === 'history'} icon="clock" label="History" onClick={() => openPanel('history')} />
+          <PanelTab active={panelOpen && tab === 'inbox'} badge={inbox.unread_count} icon="bell" label="Inbox" onClick={() => openPanel('inbox')} />
+        </nav>
+        {board.role === 'owner' && <button type="button" className="editor-primary discussion-share" aria-pressed={panelOpen && tab === 'sharing'}
+          onClick={() => openPanel('sharing')}><Icon name="share" /><span className="discussion-share-label">Share</span></button>}
+        <IconButton aria-pressed={panelOpen} icon="panel" label={panelOpen ? 'Hide side panel' : 'Show side panel'} onClick={() => setPanelOpen(open => !open)} tipSide="below" />
+      </div>
     </header>
-    <div className="discussion-layout">
-      <div className="discussion-canvas" ref={canvas} tabIndex={0} aria-label="Shared canvas"
+    <div className="discussion-layout" data-panel={panelOpen ? 'open' : 'closed'}>
+      <div className="discussion-canvas" ref={canvas} tabIndex={-1} aria-label="Shared canvas"
         onPointerMove={event => {
+          const rect = event.currentTarget.getBoundingClientRect()
+          const point = screenToWorld({ x: event.clientX - rect.left, y: event.clientY - rect.top }, viewport)
+          pointer.current = { point, inside: event.target instanceof HTMLCanvasElement }
           const now = performance.now()
           if (now - lastPointer.current < 85) return
           lastPointer.current = now
-          const rect = event.currentTarget.getBoundingClientRect()
-          collaboration.point(screenToWorld({ x: event.clientX - rect.left, y: event.clientY - rect.top }, viewport))
-        }} onPointerLeave={() => collaboration.point(null)}>
+          collaboration.point(point)
+        }} onPointerLeave={() => { pointer.current.inside = false; collaboration.point(null) }}>
         <BoardCanvas board={scene} interactive readOnly={!canEdit}
           activeTool={canEdit || tool === 'hand' ? tool : 'select'} selectedIds={selection} viewport={viewport}
           onSelect={select} onViewportChange={setViewport}
           onCreateObject={(shape, point) => {
-            const object = makeBox(shape, point)
+            const object = shape === 'sticky' ? sticky(point) : makeBox(shape, point)
             if (!object) return ''
             edit({ type: 'object/added', object })
             setTool('select')
@@ -285,27 +478,39 @@ function WorkspaceBoard({ initialBoard, user }: { initialBoard: Board; user: Use
             setTool('select')
             return id
           }} onMoveObjects={(ids, dx, dy) => edit({ type: 'objects/moved', ids, dx, dy })}
-          onResizeObject={(id, bounds) => edit({ type: 'object/geometryChanged', id, ...bounds })}
+          onResizeObject={(id, bounds, fontSize) => edit([
+            { type: 'object/geometryChanged', id, ...bounds },
+            ...(fontSize ? [{ type: 'object/styleChanged', id, style: { fontSize } } satisfies BoardAction] : []),
+          ])}
           onConnectorEndpointChange={(id, endpointName, endpoint) => edit({ type: 'connector/endpointChanged', id, endpointName, endpoint })}
           onTextChange={(id, text) => edit({ type: 'object/textChanged', id, text })}
-          onTextEditEnd={collaboration.closeGroup} onBusyChange={noop} onRegisterCancel={fn => { cancel.current = fn }} />
-        {canEdit && <BoardToolbar activeTool={tool} onChange={setTool} />}
-        <div className="discussion-tools">
-          {canEdit ? <>
-            <button type="button" className={buttons} disabled={!collaboration.history.undo} onClick={collaboration.undo}>Undo</button>
-            <button type="button" className={buttons} disabled={!collaboration.history.redo} onClick={collaboration.redo}>Redo</button>
-            <button type="button" className={buttons} disabled={!selection.some(id => objectIndex.has(id))} onClick={() => {
-              edit({ type: 'objects/deleted', ids: selection }); select([])
-            }}>Delete</button>
-            <button type="button" className={buttons} disabled={!selection.some(id => objectIndex.has(id))}
-              title="Ctrl/⌘ D" onClick={() => paste(createClipboard(scene, selection))}>Duplicate</button>
-          </> : <>
-            <button type="button" className={buttons} aria-pressed={tool === 'select'} onClick={() => setTool('select')}>Select</button>
-            <button type="button" className={buttons} aria-pressed={tool === 'hand'} onClick={() => setTool('hand')}>Pan</button>
-          </>}
-        </div>
+          onTextEditEnd={collaboration.closeGroup} onBusyChange={setCanvasBusy} onRegisterCancel={fn => { cancel.current = fn }} />
+        <BoardToolbar activeTool={canEdit || tool === 'hand' ? tool : 'select'} onChange={setTool} readOnly={!canEdit} />
+        {selectionBounds && <SelectionToolbar bounds={selectionBounds} objects={selectedObjects} viewport={viewport} minTop={10}
+          onChange={applyStyle} onCloseGroup={collaboration.closeGroup}
+          onCopy={() => { clipboard.current = createClipboard(scene, selection); copiedText.current = null }}
+          onDelete={deleteSelection} onDuplicate={duplicate}
+          onLayerChange={direction => edit({ type: 'objects/layerChanged', ids: selection, direction })}
+          onComment={selectedObjects.length === 1 ? () => { setParams({}); setTab('discussion'); setPanelOpen(true) } : undefined} />}
+        {synced && !objects.length && tool === 'select' && <section aria-label="Getting started" className="editor-empty discussion-empty">
+          <h2>{canEdit ? 'Start with a template or a blank idea' : 'This board is empty'}</h2>
+          <p>{canEdit ? 'Press N for a sticky note, paste a list to make one note per line, or pick a template.'
+            : 'Editors can add content. You will see it here as soon as they do.'}</p>
+          {canEdit && <div className="editor-empty-actions">
+            <button className="editor-primary" type="button" onClick={() => insert([sticky(screenToWorld({ x: center().x - 110, y: center().y - 80 }, viewport))!])}>
+              <Icon name="sticky" /> Add a sticky note</button>
+            {TEMPLATES.filter(item => ['retro', 'brainstorm', 'kanban'].includes(item.id)).map(item => (
+              <button className="editor-secondary" key={item.id} type="button"
+                onClick={() => insert(item.build(screenToWorld(center(), viewport)), true)}><Icon name="template" /> {item.name}</button>))}
+            <button className="editor-secondary" type="button" onClick={() => { setTab('tools'); setPanelOpen(true) }}>Browse all templates</button>
+          </div>}
+        </section>}
+        {minimapOpen && objects.length > 0 && <Minimap objects={objects} viewport={viewport} width={canvasSize.width} height={canvasSize.height} onNavigate={setViewport} />}
         <ZoomControls viewport={viewport} onChange={setViewport} getCenter={center}
-          hasObjects={objects.length > 0} hasSelection={selection.length > 0} onFitAll={() => fit()} onFitSelection={() => fit(selection)} />
+          hasObjects={objects.length > 0} hasSelection={selection.length > 0} onFitAll={() => fit()} onFitSelection={() => fit(selection)}
+          minimapOpen={minimapOpen} onToggleMinimap={() => setMinimapOpen(open => !open)} />
+        {helpOpen && <ShortcutsPanel canEdit={canEdit} onClose={() => setHelpOpen(false)} />}
+        {toast && <p className="editor-surface discussion-toast" role="status">{toast}</p>}
         {collaboration.cursors.map(cursor => cursor.point && <div className="discussion-cursor" key={cursor.id}
           style={{ left: cursor.point.x * viewport.scale + viewport.x, top: cursor.point.y * viewport.scale + viewport.y }}>
           <svg aria-hidden="true" viewBox="0 0 16 20" width="16" height="20"><path d="M1 1v16l4-4 4 6 3-2-4-6h6Z" fill="currentColor" stroke="white" /></svg>
@@ -321,7 +526,7 @@ function WorkspaceBoard({ initialBoard, user }: { initialBoard: Board; user: Use
             onClick={() => openThread(item.id)}>{index + 1}</button>)
         })}
       </div>
-      <aside className="discussion-panel" aria-label={tab === 'ai' ? 'AI facilitator' : tab === 'inbox' ? 'Notification inbox' : tab === 'sharing' ? 'Board sharing' : tab === 'history' ? 'Board history' : tab === 'tools' ? 'Board tools' : 'Board discussions'}>
+      {panelOpen && <aside className="discussion-panel" aria-label={tabLabels[tab]}>
         {error && <p role="alert" className="discussion-error">{error} <button type="button" onClick={() => setError('')}>Dismiss</button></p>}
         {tab === 'ai' && mayUseAi ? <>
           <AiFacilitator boardId={board.id} selection={selection} ready={synced && !pending} onFocus={focusSource}
@@ -339,24 +544,16 @@ function WorkspaceBoard({ initialBoard, user }: { initialBoard: Board; user: Use
         </>
           : tab === 'history' ? <BoardVersions boardId={board.id} canSave={mayUseAi} canRestore={board.role === 'owner'} ready={synced && !pending} />
           : tab === 'tools' ? <>
-            <h2>Export board</h2>
-            <div className="discussion-tags">{(['png', 'svg', 'pdf'] as const).map(format => (
+            {mayUseAi && <TemplateGallery disabled={!canEdit} onInsert={item => insert(item.build(screenToWorld(center(), viewport)), true)} />}
+            <h2 className="discussion-tool-heading">Export board</h2>
+            <p className="discussion-context">Download everything on the board as an image or document.</p>
+            <div className="discussion-export">{(['png', 'svg', 'pdf'] as const).map(format => (
               <button key={format} className={buttons} type="button" disabled={!ready || busy}
-                onClick={() => run(() => exportBoard(objects, board.title, format))}>{format.toUpperCase()}</button>
+                onClick={() => run(() => exportBoard(objects, board.title, format))}><Icon name="export" />{format.toUpperCase()}</button>
             ))}</div>
-            {mayUseAi && <><h2 className="discussion-tool-heading">Templates</h2>
-              <div className="discussion-tags">{([['retro', 'Retrospective'], ['journey', 'User journey']] as const).map(([kind, title]) => (
-                <button key={kind} className={buttons} type="button" disabled={!canEdit} onClick={() => {
-                  const inserted = makeTemplate(kind, screenToWorld(center(), viewport))
-                  edit({ type: 'objects/added', objects: inserted })
-                  select(inserted.map(object => object.id))
-                }}>{title}</button>
-            ))}</div>
-              <VoiceSticky boardId={board.id} ready={canEdit && synced} onInsert={text => {
-                const object = makeBox('sticky', screenToWorld(center(), viewport), text)!
-                edit({ type: 'object/added', object }); select([object.id])
-              }} />
-            </>}
+            {mayUseAi && <VoiceSticky boardId={board.id} ready={canEdit && synced} onInsert={text => {
+              insert([sticky(screenToWorld(center(), viewport), text)!])
+            }} />}
           </>
           : tab === 'sharing' && board.role === 'owner' ? <BoardSharing boardId={board.id} /> : tab === 'inbox' ? <>
           <h2>Inbox</h2>
@@ -394,8 +591,8 @@ function WorkspaceBoard({ initialBoard, user }: { initialBoard: Board; user: Use
           {threadId && <p role="status">Opening thread…</p>}
           {!threadId && mayWrite && (selectedObject && synced
             ? <Composer key={selectedObject.id} members={members} send={send} busy={busy || pending} />
-            : <p>Select an object to start a discussion.</p>)}
-          {!listing.threads.length && <p>No discussions yet.</p>}
+            : <p className="discussion-context">Select an object on the board to start a discussion about it.</p>)}
+          {!listing.threads.length && <p className="discussion-context">No discussions yet.</p>}
           {listing.threads.map(item => <button type="button" className="discussion-item" key={item.id} onClick={() => openThread(item.id)}>
             <strong>{objectIndex.get(item.object_id)?.text || (!synced ? 'Object discussion' : objectIndex.has(item.object_id) ? 'Untitled object' : 'Object deleted')}</strong>
             <small>{item.resolved_at ? 'Resolved' : 'Open'}</small>
@@ -405,11 +602,38 @@ function WorkspaceBoard({ initialBoard, user }: { initialBoard: Board; user: Use
             setListing(current => ({ ...data, threads: merge(current.threads, data.threads, item => item.id) }))
           })}>Older threads</button>}
         </>}
-      </aside>
+      </aside>}
     </div>
   </main>
 }
 
+const shortcutGroups: [string, [string, string][]][] = [
+  ['Tools', [['Select', 'V'], ['Pan (hold)', 'H or Space'], ['Sticky note', 'N'], ['Text', 'T'], ['Rectangle / ellipse', 'R / O'],
+    ['Connector / arrow', 'L / A'], ['Frame', 'F'], ['Edit selected text', 'Enter']]],
+  ['View', [['Zoom in / out', 'Ctrl/⌘ + / −'], ['Zoom to 100%', 'Ctrl/⌘ 0'], ['Fit all / selection', 'Shift 1 / Shift 2'],
+    ['Pan', 'Trackpad scroll or Shift + wheel'], ['Zoom', 'Mouse wheel, pinch, or Ctrl + scroll'], ['Toggle minimap', 'M']]],
+  ['Edit', [['Copy / cut / paste', 'Ctrl/⌘ C / X / V'], ['Paste a list', 'One sticky per line'], ['Duplicate', 'Ctrl/⌘ D'],
+    ['Nudge', 'Arrow keys (Shift ×10)'], ['Text size', 'Ctrl/⌘ Shift < / >'], ['Bring forward / back', 'Ctrl/⌘ ] / ['],
+    ['Keep ratio / resize from centre', 'Hold Shift / Alt'], ['Undo / redo', 'Ctrl/⌘ Z / Shift Z'], ['Select all', 'Ctrl/⌘ A'],
+    ['Delete', 'Delete or Backspace']]],
+]
+
+function ShortcutsPanel({ canEdit, onClose }: { canEdit: boolean; onClose: () => void }): ReactNode {
+  const ref = useRef<HTMLElement>(null)
+  useEffect(() => { ref.current?.focus({ preventScroll: true }) }, [])
+  return <section aria-label="Keyboard shortcuts" className="editor-surface editor-help discussion-help" ref={ref} role="dialog" tabIndex={-1}
+    onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); onClose() } }}>
+    <div className="editor-help-heading">
+      <h2>Keyboard shortcuts</h2>
+      <IconButton icon="close" label="Close keyboard shortcuts" onClick={onClose} tipSide="below" />
+    </div>
+    {shortcutGroups.filter(([group]) => canEdit || group === 'View').map(([group, items]) => <div key={group}>
+      <h3>{group}</h3>
+      <dl>{items.map(([action, keys]) => <div key={action}><dt>{action}</dt><dd><kbd>{keys}</kbd></dd></div>)}</dl>
+    </div>)}
+    <p>Shortcuts pause while you type in a text field.</p>
+  </section>
+}
 function Composer({ members, send, busy, reply = false }: {
   members: Member[]; send: (input: { id: string; body: string; mention_ids: string[] }) => Promise<void>; busy: boolean; reply?: boolean
 }) {

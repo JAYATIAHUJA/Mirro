@@ -98,12 +98,15 @@ export function useSharedCanvas(id: string, userId: string, writable: boolean, a
 
   return {
     objects, ready, synced, pending, cursors, history,
-    edit(action: BoardAction) {
+    /** Several actions form one undo step; `merge` joins continuous edits (typing, colour drags) until closeGroup. */
+    edit(input: BoardAction | BoardAction[], merge = false) {
       const current = session.current
-      if (!writable || !current?.ready) return
-      if (action.type !== 'object/textChanged') current.undo.stopCapturing()
-      editSharedObjects(current.doc, action)
-      if (action.type !== 'object/textChanged') current.undo.stopCapturing()
+      const actions = Array.isArray(input) ? input : [input]
+      if (!writable || !current?.ready || !actions.length) return
+      const grouped = merge || (actions.length === 1 && actions[0]!.type === 'object/textChanged')
+      if (!grouped) current.undo.stopCapturing()
+      current.doc.transact(() => { for (const action of actions) editSharedObjects(current.doc, action) }, editorOrigin)
+      if (!grouped) current.undo.stopCapturing()
     },
     closeGroup() { session.current?.undo.stopCapturing() },
     undo() { if (writable && session.current?.ready) session.current.undo.undo() },

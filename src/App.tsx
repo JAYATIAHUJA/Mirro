@@ -22,7 +22,8 @@ import { boardHistoryReducer, createBoardHistory } from './features/board/boardH
 import { cloneClipboard, createClipboard, type BoardClipboard } from './features/board/boardOperations'
 import { useBoardSave } from './features/workspace/useBoardSave'
 import type { BoardDocument } from './features/workspace/workspaceStorage'
-import { fitBounds, screenToWorld, type Viewport } from './features/board/coordinates'
+import { fitBounds, nextZoomStep, screenToWorld, zoomAtPoint, type Viewport } from './features/board/coordinates'
+import { fontShortcut, stepFontSize, TOOL_KEYS, viewShortcut, type ViewCommand } from './features/board/viewShortcuts'
 import { SelectionToolbar } from './features/board/SelectionToolbar'
 import { ZoomControls } from './features/board/ZoomControls'
 import { createSampleBoard } from './features/board/sampleBoard'
@@ -57,6 +58,10 @@ export default function App({ document }: { document: BoardDocument }) {
     paste: () => void
     duplicate: () => void
     delete: () => void
+    view: (command: ViewCommand) => void
+    font: (direction: 1 | -1) => void
+    layer: (direction: 'forward' | 'backward') => void
+    nudge: (dx: number, dy: number) => void
   } | null>(null)
   const selectedObject = selectedIds.length === 1
     ? board.objects.find((object) => object.id === selectedIds[0])
@@ -203,8 +208,11 @@ export default function App({ document }: { document: BoardDocument }) {
     updateBoards(actions)
   }
 
-  const resizeObject = (id: string, bounds: Bounds) => {
-    updateBoard({ type: 'object/geometryChanged', id, ...bounds })
+  const resizeObject = (id: string, bounds: Bounds, fontSize?: number) => {
+    updateBoards([
+      { type: 'object/geometryChanged', id, ...bounds },
+      ...(fontSize ? [{ type: 'object/styleChanged' as const, id, style: { fontSize } }] : []),
+    ])
   }
 
   const loadExampleBoard = () => {
@@ -228,10 +236,10 @@ export default function App({ document }: { document: BoardDocument }) {
     setSelectedIds([id])
   }
 
-  const applyStyle = (style: ObjectStylePatch) => {
-    if (selectedObject) updateBoard(
-      { type: 'object/styleChanged', id: selectedObject.id, style },
-      style.strokeWidth === undefined ? undefined : `style:${selectedObject.id}:strokeWidth`,
+  const applyStyle = (style: ObjectStylePatch, continuous?: boolean) => {
+    updateBoards(
+      selectedIds.map((id) => ({ type: 'object/styleChanged' as const, id, style })),
+      continuous ? `style:${selectedIds.join(',')}:${Object.keys(style).join(',')}` : undefined,
     )
   }
 
@@ -322,8 +330,23 @@ export default function App({ document }: { document: BoardDocument }) {
       paste: pasteSelection,
       duplicate: duplicateSelection,
       delete: deleteSelection,
+      view(command) {
+        const center = { x: window.innerWidth / 2, y: window.innerHeight / 2 }
+        if (command === 'fit-all') fitAllObjects()
+        else if (command === 'fit-selection') fitSelectedObjects()
+        else setViewport(zoomAtPoint(viewport, center, command === 'zoom-reset' ? 1
+          : nextZoomStep(viewport.scale, command === 'zoom-in' ? 1 : -1)))
+      },
+      font(direction) {
+        const first = board.objects.find((object) => selectedIds.includes(object.id) && object.type !== 'connector')
+        if (first && first.type !== 'connector') applyStyle({ fontSize: stepFontSize(first.fontSize, direction) })
+      },
+      layer: changeSelectionLayer,
+      nudge(dx, dy) {
+        if (selectedIds.length) moveObjects(selectedIds, dx, dy)
+      },
     }
-  }, [activeTool, board, undo, redo, copySelection, cutSelection, pasteSelection, duplicateSelection, deleteSelection])
+  })
 
   useEffect(() => {
     const isEditable = (target: EventTarget | null) =>
@@ -349,7 +372,31 @@ export default function App({ document }: { document: BoardDocument }) {
 
       const key = event.key.toLowerCase()
       const modifier = event.metaKey || event.ctrlKey
+      const view = viewShortcut(event)
+      if (view) {
+        event.preventDefault()
+        current.view(view)
+        return
+      }
+      const font = fontShortcut(event)
+      if (font) {
+        event.preventDefault()
+        current.font(font)
+        return
+      }
+      const arrows: Record<string, [number, number]> = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] }
+      const arrow = arrows[key]
+      if (arrow && !modifier && !(event.target instanceof HTMLButtonElement)) {
+        event.preventDefault()
+        current.nudge(arrow[0] * (event.shiftKey ? 10 : 1), arrow[1] * (event.shiftKey ? 10 : 1))
+        return
+      }
       if (modifier) {
+        if (event.key === ']' || event.key === '[') {
+          event.preventDefault()
+          current.layer(event.key === ']' ? 'forward' : 'backward')
+          return
+        }
         if (key === 'z') {
           event.preventDefault()
           if (event.shiftKey) current.redo()
@@ -386,12 +433,7 @@ export default function App({ document }: { document: BoardDocument }) {
       } else if (key === 'delete' || key === 'backspace') {
         event.preventDefault()
         current.delete()
-      } else if (key === 'v') setToolFromShortcut('select')
-      else if (key === 'h') setToolFromShortcut('hand')
-      else if (key === 'n') setToolFromShortcut('sticky')
-      else if (key === 'r') setToolFromShortcut('rectangle')
-      else if (key === 'o') setToolFromShortcut('ellipse')
-      else if (key === 't') setToolFromShortcut('text')
+      } else if (TOOL_KEYS[key] && !event.altKey) setToolFromShortcut(TOOL_KEYS[key])
       else if (key === '?' || (event.code === 'Slash' && event.shiftKey)) {
         event.preventDefault()
         setShortcutsOpen((open) => !open)
@@ -521,8 +563,7 @@ export default function App({ document }: { document: BoardDocument }) {
       {selectionBounds && (
         <SelectionToolbar
           bounds={selectionBounds}
-          count={selectedIds.length}
-          object={selectedObject}
+          objects={board.objects.filter((object) => selectedIds.includes(object.id))}
           onChange={applyStyle}
           onCloseGroup={closeHistoryGroup}
           onCopy={copySelection}
@@ -566,6 +607,13 @@ function KeyboardShortcutsPanel({ onClose }: { onClose: () => void }) {
     ['Rectangle', 'R'],
     ['Ellipse', 'O'],
     ['Text', 'T'],
+    ['Connector / arrow / frame', 'L / A / F'],
+    ['Edit selected text', 'Enter'],
+    ['Zoom in / out / 100%', 'Ctrl/Cmd + / − / 0'],
+    ['Fit all / selection', 'Shift + 1 / Shift + 2'],
+    ['Pan with trackpad', 'Two-finger scroll; pinch zooms'],
+    ['Text size', 'Ctrl/Cmd + Shift + < / >'],
+    ['Nudge selection', 'Arrow keys (Shift for 10 px)'],
     ['Copy / cut / paste', 'Ctrl/Cmd + C / X / V'],
     ['Duplicate', 'Ctrl/Cmd + D'],
     ['Undo / redo', 'Ctrl/Cmd + Z; redo: Ctrl/Cmd + Shift + Z or Y'],
