@@ -1,16 +1,109 @@
 # Mirro
 
-Mirro is a collaborative whiteboard for retrospectives, brainstorming and system design. Open **Shared boards** for server-backed collaboration; **Local boards** are a separate workspace stored on the current device.
+Mirro is a realtime collaborative whiteboard with an AI facilitator. Many people edit one infinite canvas at once through a Yjs CRDT, edits made offline merge on reconnect, and the facilitator clusters sticky notes, turns text into diagrams, writes cited board summaries with action items, and critiques system designs. Every AI result is an ordinary CRDT edit that syncs to everyone and can be undone.
 
-- **Canvas:** shapes, frames, text, sticky notes, connectors, per-editor undo/redo, editable templates, and PNG/SVG/PDF export.
-- **Collaboration:** named cursors, Yjs sync, IndexedDB-backed drafts, workspace and board permissions, time-limited share links, and object discussions with mentions and an inbox.
-- **History:** PostgreSQL snapshots and update logs, automatic checkpoints, named versions, and owner-only restore.
-- **Facilitator:** private, asynchronous proposals for clustering, diagrams, cited summaries with action items, and architecture critique. Apply the first three to the shared canvas or publish critique findings as discussion threads.
-- **Services:** Caddy/static frontend, Fastify API, two realtime replicas, PostgreSQL, Redis Pub/Sub, a separate AI worker and Ollama, and optional Whisper transcription.
+![Two people on the seeded retro board, with the editor's live cursor](docs/screenshots/retro-owner.png)
 
-## Run the stack
+## Evaluate in five minutes
 
-Copy the settings below into an untracked `.env`. Use a generated URL-safe password, not the example placeholder.
+Create an untracked `.env` with a generated database password, then start the stack (or see [Run without Docker](#run-without-docker)):
+
+```dotenv
+MIRRO_DB_PASSWORD=replace-with-a-generated-password
+MIRRO_ENABLE_EVAL=1
+MIRRO_DEMO_PASSWORD=mirro-demo-2026
+```
+
+```sh
+docker compose --profile demo up --build     # app on http://localhost:8080, demo accounts seeded
+```
+
+**Test hooks** (enable with `MIRRO_ENABLE_EVAL=1`; kept exactly as specified):
+
+```sh
+curl -X POST http://localhost:8080/api/eval/session
+# {"board_id":"…","owner_token":"…","editor_token":"…","commenter_token":"…","viewer_token":"…"}
+curl http://localhost:8080/api/boards/$BOARD/objects -H "Authorization: Bearer $VIEWER"
+curl -X POST http://localhost:8080/api/boards/$BOARD/objects -H "Authorization: Bearer $EDITOR" \
+  -H "content-type: application/json" -d '{"type":"sticky","x":10,"y":20,"w":160,"h":120,"text":"hello"}'
+curl -X PATCH http://localhost:8080/api/boards/$BOARD/objects/$ID -H "Authorization: Bearer $EDITOR" \
+  -H "content-type: application/json" -d '{"text":"edited"}'
+```
+
+**Open the same board in a browser as any of those users:** `http://localhost:8080/shared/{board_id}?token={token}` (`/b/{board_id}?token=…` also works). The page exchanges the token for a session cookie and removes it from the address bar. Use a separate browser profile or incognito window per user.
+
+**Test logins.** The `demo` profile runs the seed (without Docker, run `npm run seed` in `backend/`). It creates a workspace with a **Sprint 42 retro** and a **Checkout system design** board shared with four accounts, all using the password you set:
+
+| Email | Role | Can do |
+| --- | --- | --- |
+| `owner@demo.mirro.test` | owner | everything, including sharing, roles and version restore |
+| `editor@demo.mirro.test` | editor | edit, comment, run and undo AI, save versions |
+| `commenter@demo.mirro.test` | commenter | read and comment |
+| `viewer@demo.mirro.test` | viewer | read only |
+
+There is no public hosted instance; run it locally with the commands above.
+
+## Feature status
+
+Every row links to the automated check that covers it. CI runs all of them on each push ([workflow](.github/workflows/verify.yml)).
+
+| Brief | What | Evidence |
+| --- | --- | --- |
+| Auth & roles | Accounts (Argon2id), workspaces, boards, owner/editor/commenter/viewer enforced on every HTTP route and WebSocket message, expiring share links | `backend/test/auth.check.ts`, `boards.check.ts`, `sharing.check.ts`, `seed.check.ts` |
+| Canvas | Infinite pan/zoom; stickies, rectangles, ellipses, text, connectors, frames; select, multi-select, move, resize; copy/paste/duplicate; per-user undo/redo | `src/features/board/*.test.ts`, `bench/shared-browser.mjs` |
+| Realtime | Yjs CRDT over WebSockets, named live cursors, six signed-in Chromium browsers editing at once with no lost edits, REST and browser edits in one history | `bench/shared-browser.mjs`, `backend/test/canvas.check.ts` |
+| Offline & history | IndexedDB draft cache with merge on reconnect, PostgreSQL update log with compaction, named versions and automatic checkpoints, owner restore | `src/features/discussions/sharedDocument.test.ts`, `backend/test/canvas.check.ts` |
+| Performance | 2,000-object board: worst browser load 1,117 ms on a laptop and 318 ms in CI; pan frame interval 33 ms median | `bench/shared-browser.mjs`, `backend/test/shared-benchmark.mjs`, [bench/README.md](bench/README.md) |
+| Comments | Threads anchored to objects, @mentions, resolve, live notifications and inbox | `backend/test/discussions.check.ts` |
+| AI facilitator | Cluster stickies, text to diagram, cited summary with decisions and action items; async jobs with progress, applied as one CRDT update, undoable | `backend/test/clustering.check.ts`, `diagram.check.ts`, `brief.check.ts`, `ai.check.ts`, `rules.check.ts` |
+| G1 export & templates | PNG, SVG and PDF export; retrospective and user journey templates | `src/features/discussions/sharedDocument.test.ts` (templates, SVG export) |
+| G2 smooth panning | Viewport culling and a cached scene index keep 2,000 objects interactive | `bench/shared-browser.mjs` |
+| Bonus: design critique | The facilitator reviews a diagram and leaves one comment thread per weak spot | `backend/test/brief.check.ts`, `rules.check.ts` |
+| Bonus: voice | Record in the browser, transcribe with Whisper tiny, edit, insert as a sticky | `backend/src/ai/voice.ts`, `voice/` |
+| Bonus: two instances | Two realtime replicas linked by Redis Pub/Sub, with PostgreSQL catch-up | `backend/test/canvas.check.ts` (two-replica case, runs with Redis in CI) |
+
+Not verified: live Qwen2.5 inference in CI (covered by opt-in tests with a local Ollama), voice with a physical microphone, and a public deployment.
+
+## AI facilitator
+
+| | |
+| --- | --- |
+| ![AI facilitator brief](docs/screenshots/ai-facilitator.png) | ![System design board](docs/screenshots/system-design.png) |
+
+Two engines implement the same contract:
+
+- **Qwen2.5 via Ollama** (Apache-2.0, open weights) when `MIRRO_AI_MODEL` is `qwen2.5:0.5b`, `1.5b`, `7b`, `14b` or `32b`. Compose starts Ollama and pulls the model.
+- **Built-in rules engine** when no model is configured: keyword clustering, arrow and relationship parsing for diagrams, verbatim extraction of `Decision:`, `Action: …; Owner: …; Deadline: …` and questions, and a checklist design critique. The panel says when it is active, and its critique comments start with "Rule-based check".
+
+Both return results through the same validators, so a summary can only cite text that is actually on the board, and clusters must use every selected note exactly once.
+
+## Run without Docker
+
+You need Node 22.18+ and PostgreSQL 16+.
+
+```sh
+cd backend
+DATABASE_URL=postgres://… npm run migrate
+DATABASE_URL=postgres://… MIRRO_DEMO_PASSWORD=mirro-demo-2026 npm run seed
+DATABASE_URL=postgres://… MIRRO_ORIGIN=http://localhost:5173 MIRRO_ENABLE_EVAL=1 npm start
+cd .. && npm run dev        # http://localhost:5173, proxies /api to the backend
+```
+
+Leave `MIRRO_AI_MODEL` unset to use the rules engine, or point `MIRRO_AI_URL` at an Ollama with a Qwen2.5 model.
+
+## Tests
+
+```sh
+npm run lint && npm test                         # web unit tests
+cd backend && npm run typecheck && npm test      # PostgreSQL integration tests (set MIRRO_PG_BIN)
+node bench/shared-browser.mjs                    # six Chromium browsers + 2,000-object load and pan
+node bench/screenshots.mjs                       # regenerates docs/screenshots
+```
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the design and trade-offs, [backend/README.md](backend/README.md) for the full API, and [docs/ai-usage.md](docs/ai-usage.md) for how AI tools were used to build this.
+
+## Deployment notes
+The minimal `.env` for the full stack is below. Use a generated URL-safe password, not the example placeholder.
 
 ```dotenv
 MIRRO_DB_PASSWORD=replace-with-a-generated-password
