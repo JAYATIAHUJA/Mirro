@@ -1,12 +1,27 @@
-import { execFile } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
-import { promisify } from 'node:util'
 
-const run = promisify(execFile)
+function run(file: string, args: string[], timeout: number) {
+  return new Promise<void>((resolve, reject) => {
+    // On Windows the server launched by pg_ctl may keep inherited pipe handles.
+    // Wait for the controller's exit, not for the last descendant's handles.
+    const child = spawn(file, args, { stdio: 'ignore', windowsHide: true })
+    const timer = setTimeout(() => {
+      child.kill()
+      reject(new Error(`${file} timed out`))
+    }, timeout)
+    child.once('error', error => { clearTimeout(timer); reject(error) })
+    child.once('exit', code => {
+      clearTimeout(timer)
+      if (code === 0) resolve()
+      else reject(new Error(`${file} exited with code ${code}`))
+    })
+  })
+}
 
 async function loopbackPort() {
   const probe = createServer()
@@ -30,20 +45,20 @@ export async function startPostgres() {
   const pw = join(work, 'password')
   const log = join(work, 'postgres.log')
   const password = randomBytes(32).toString('hex')
-  const timeout = 20_000
+  const timeout = 55_000
   let started = false
-  const stop = () => run(executable('pg_ctl'), ['-D', data, '-m', 'fast', '-w', '-t', '10', 'stop'], { timeout })
+  const stop = () => run(executable('pg_ctl'), ['-D', data, '-m', 'fast', '-w', '-t', '10', 'stop'], timeout)
   const remove = () => rm(work, { recursive: true, force: true, maxRetries: 4 })
   try {
     await writeFile(pw, `${password}\n`, { mode: 0o600, flag: 'wx' })
     await run(executable('initdb'), [
       '-D', data, '-U', 'mirro_test', '--auth=scram-sha-256', `--pwfile=${pw}`, '--no-locale', '--encoding=UTF8',
-    ], { timeout })
+    ], timeout)
     await rm(pw)
     await run(executable('pg_ctl'), [
       '-D', data, '-l', log, '-o', `-h 127.0.0.1 -p ${port} -c unix_socket_directories= -c fsync=on -c full_page_writes=on`,
-      '-w', '-t', '12', 'start',
-    ], { timeout })
+      '-w', '-t', '25', 'start',
+    ], timeout)
     started = true
     return {
       env: { MIRRO_PG_PORT: String(port), MIRRO_PG_PASSWORD: password },
@@ -56,6 +71,6 @@ export async function startPostgres() {
     const serverLog = await readFile(log, 'utf8').catch(() => '')
     if (started || serverLog) await stop().catch(() => {})
     await remove()
-    throw new Error(`Disposable PostgreSQL startup failed${serverLog ? `:\n${serverLog}` : ''}`, { cause: error })
+    throw new Error(`Disposable PostgreSQL startup failed: ${(error as Error).message}${serverLog ? `\n${serverLog}` : ''}`, { cause: error })
   }
 }
